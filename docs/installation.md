@@ -788,6 +788,19 @@ Python, Node.js, Rust, and TeX Live tooling. On physical hardware, run
 `fwupdmgr get-updates` to check for available firmware, then review the result
 and run `fwupdmgr update` explicitly when ready.
 
+Codex's background server uses a separate installation from the CLI updated
+by `yay`. After upgrading Codex, update the server when no tasks are running:
+
+```bash
+codex app-server daemon update
+codex app-server daemon version
+```
+
+The update restarts the server. Check that `appServerVersion` matches
+`cliVersion`; an older server can omit newer models from `/model`.
+Use the plain update command: `--from-cli` pins a copy of the installed CLI
+instead of using the production update channel.
+
 If TeX Live reports an older local release, follow the
 [yearly upgrade instructions](https://tug.org/texlive/upgrade.html),
 preserving `~/texmf`, then rerun `./setup/install.sh --latex` to apply the

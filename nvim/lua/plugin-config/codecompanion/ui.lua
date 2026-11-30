@@ -78,12 +78,13 @@ end
 local function chat_footer(chat)
     local chat_number = state_helpers.get_chat_number({ bufnr = chat.bufnr }):sub(2)
     local adapter = chat.adapter
+    local model_label = state_helpers.get_chat_model_effort_label(chat):gsub('^gpt%-', '')
     local parts = {
         string.format(
             '%s %s:%s',
             state_helpers.provider_icon(adapter and adapter.name),
             chat_number,
-            state_helpers.get_chat_model_effort_label(chat)
+            model_label
         ),
     }
     if adapter and acp_helpers.mode_label(chat) then
