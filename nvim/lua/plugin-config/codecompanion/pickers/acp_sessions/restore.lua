@@ -117,8 +117,8 @@ local function restore_agent_message_boundaries(updates)
     end
 end
 
-local function restored_messages(updates)
-    local messages = {}
+local function restored_messages(updates, claude_headers)
+    local messages, headers = {}, {}
     for _, update in ipairs(updates) do
         local role = ({
             user_message_chunk = 'user',
@@ -131,10 +131,13 @@ local function restored_messages(updates)
                 previous.content = previous.content .. text
             else
                 table.insert(messages, { role = role, content = text })
+                if claude_headers and role == 'llm' then
+                    table.insert(headers, claude_headers[update.messageId] or {})
+                end
             end
         end
     end
-    return messages
+    return messages, headers
 end
 
 local function restore_header_metadata(chat, headers)
@@ -176,7 +179,7 @@ end
 
 -- Native transcript metadata
 -- Read metadata omitted by ACP replay from the agent's native session file
-local function restored_session_metadata(entry)
+local function restored_session_metadata(entry, summary_ids)
     local tokens, context_window
     local model, effort
     local headers = {}
@@ -234,8 +237,21 @@ local function restored_session_metadata(entry)
                         + (tonumber(usage.cache_read_input_tokens) or 0)
                         + (tonumber(usage.cache_creation_input_tokens) or 0)
                 end
-                if has_text_content(message) then
-                    role = ({ user = 'user', assistant = 'agent' })[d.type]
+                if d.isCompactSummary == true and type(d.uuid) == 'string' then
+                    summary_ids[d.uuid] = true
+                elseif d.type == 'assistant' and has_text_content(message) then
+                    -- Compacted sessions can replay only a suffix of the native history
+                    local id = type(message.id) == 'string'
+                            and message.id ~= ''
+                            and message.id
+                        or d.uuid
+                    if type(id) == 'string' and not headers[id] then
+                        headers[id] = {
+                            timestamp = d.timestamp,
+                            model = model,
+                            effort = effort,
+                        }
+                    end
                 end
             end
             if role == 'user' then
@@ -346,8 +362,9 @@ local function target_chat(chat, entry)
 end
 
 local function load_entry(chat, entry)
+    local summary_ids = {}
     local restored_tokens, restored_headers, restored_model, restored_effort, restored_context_window =
-        restored_session_metadata(entry)
+        restored_session_metadata(entry, summary_ids)
     if not ensure_connection(chat) then
         return
     end
@@ -361,6 +378,13 @@ local function load_entry(chat, entry)
             local session_id = opts and opts.session_id
             -- Subagent replay belongs in its own transcript, not the parent's context
             if not session_id then
+                -- Claude replays compaction summaries as if the user had typed them
+                if
+                    update.sessionUpdate == 'user_message_chunk'
+                    and summary_ids[update.messageId]
+                then
+                    return
+                end
                 update = prepare_session_update(
                     update,
                     restored_context,
@@ -415,8 +439,10 @@ local function load_entry(chat, entry)
         chat,
         replayed_updates
     )
-    restore_header_metadata(chat, restored_headers)
-    chat._acp_restored_messages = restored_messages(parent_updates)
+    local claude_headers = entry.adapter == 'claude_code' and restored_headers
+    local messages, replay_headers = restored_messages(parent_updates, claude_headers)
+    chat._acp_restored_messages = messages
+    restore_header_metadata(chat, claude_headers and replay_headers or restored_headers)
     for _, context in ipairs(restored_context) do
         chat.context:add({
             id = ('%s %s'):format(context.icon, context.path),
