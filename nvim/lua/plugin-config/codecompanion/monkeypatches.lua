@@ -151,6 +151,29 @@ local function patch_acp_context_window()
     end
 end
 
+local function patch_review_comments()
+    local review = require('codecompanion.interactions.code_review')
+    local ui = require('codecompanion.interactions.code_review.ui')
+    -- Upstream skips absolute paths when redrawing pending comments
+    for _, method in ipairs({ 'refresh', 'render' }) do
+        local redraw = ui[method]
+        ui[method] = function(buffer)
+            redraw(buffer)
+            for index, comment in ipairs(review.pending()) do
+                local buf = vim.fn.getbufinfo(buffer or comment.path)[1]
+                if buf and buf.loaded == 1 and buf.name == comment.path then
+                    ui.place_comment({
+                        bufnr = buf.bufnr,
+                        row = math.min(comment.start_line, buf.linecount) - 1,
+                        comment = comment.comment,
+                        index = index,
+                    })
+                end
+            end
+        end
+    end
+end
+
 function M.apply()
     if applied then
         return
@@ -162,6 +185,7 @@ function M.apply()
     patch_acp_cwd()
     patch_image_paths()
     patch_acp_context_window()
+    patch_review_comments()
 
     applied = true
 end
