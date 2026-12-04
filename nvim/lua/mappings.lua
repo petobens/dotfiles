@@ -355,7 +355,9 @@ vim.keymap.set('n', '<Leader>mc', function()
     vim.api.nvim_echo({ { '' } }, false)
 end, { desc = '[M]essage [c]lear' })
 vim.keymap.set('n', '<Leader>C', function()
-    vim.wo.scrolloff = vim.wo.scrolloff == 999 and vim.go.scrolloff or 999
+    local enable = vim.wo.scrolloff ~= 999
+    vim.wo.scrolloff = enable and 999 or -1
+    vim.wo.scrolloffpad = enable and 1 or -1
 end, { desc = '[C]entered scrolling: toggle' })
 vim.keymap.set('n', '<Leader>ic', function()
     vim.opt_local.list = not vim.opt_local.list:get()
