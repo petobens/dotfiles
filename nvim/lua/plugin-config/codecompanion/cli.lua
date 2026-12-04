@@ -53,8 +53,8 @@ function M.build()
     return {
         agent = 'codex',
         agents = {
-            codex = { cmd = 'codex' },
-            claude_code = { cmd = 'claude' },
+            codex = { cmd = 'codex', resume_args = { 'resume', '--last' } },
+            claude_code = { cmd = 'claude', resume_args = { '--continue' } },
         },
     }
 end
