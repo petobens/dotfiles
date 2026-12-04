@@ -199,7 +199,7 @@ local function insert_last_user_prompt()
     if not last or last == '' then
         return
     end
-    vim.api.nvim_put(vim.split(last, '\n', { plain = true }), 'c', true, true)
+    vim.api.nvim_put(last, 'c', true, true)
     vim.defer_fn(function()
         vim.cmd.startinsert({ bang = true })
     end, 1)
