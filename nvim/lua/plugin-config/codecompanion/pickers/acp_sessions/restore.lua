@@ -140,20 +140,23 @@ local function restored_messages(updates, claude_headers)
     return messages, headers
 end
 
-local function restore_header_metadata(chat, headers)
+local function restore_header_metadata(chat, headers, active_model)
     local lines = vim.api.nvim_buf_get_lines(chat.bufnr, 0, -1, false)
     local marker = ' |  '
+    local role = chat.adapter.formatted_name or chat.adapter.name
+    local pattern = '^(## ' .. vim.pesc(role) .. ' )%((.-)%)' .. marker .. '(.*)$'
     local header_index = 1
     for i, line in ipairs(lines) do
-        local prefix, label, timestamp =
-            line:match('^(## .-)%((.-)%)' .. marker .. '(.*)$')
+        local prefix, label, timestamp = line:match(pattern)
         if prefix then
             local header = headers[header_index] or {}
-            if header.model then
-                label = state_helpers.format_model_label(chat.adapter, header.model)
+            local model = header.model
+                    and state_helpers.format_model_label(chat.adapter, header.model)
+                or active_model
+            if model then
                 local effort = header.effort
                     or state_helpers.get_adapter_effort(chat.adapter)
-                label = effort and string.format('%s %s', label, effort) or label
+                label = effort and string.format('%s %s', model, effort) or model
             end
             local restored_timestamp = type(header.timestamp) == 'string'
                     and utils.timestamp_from_iso(header.timestamp)
@@ -402,6 +405,17 @@ local function load_entry(chat, entry)
         return utils.notify('Failed to load ACP session', vim.log.levels.ERROR)
     end
 
+    -- Model requests can deliver live updates for subagents announced during replay
+    restore_agent_message_boundaries(parent_updates)
+    require('codecompanion.interactions.chat.acp.commands').link_buffer_to_session(
+        chat.bufnr,
+        chat.acp_connection.session_id
+    )
+    require('codecompanion.interactions.chat.acp.render').restore_session(
+        chat,
+        replayed_updates
+    )
+
     if restored_model then
         local model = entry.adapter == 'claude_code'
                 and claude_restored_model(chat.acp_connection, restored_model)
@@ -429,20 +443,15 @@ local function load_entry(chat, entry)
         restored_context_window = nil
     end
 
-    restore_agent_message_boundaries(parent_updates)
     local restored_turns = restored_user_turn_count(parent_updates)
-    require('codecompanion.interactions.chat.acp.commands').link_buffer_to_session(
-        chat.bufnr,
-        chat.acp_connection.session_id
-    )
-    require('codecompanion.interactions.chat.acp.render').restore_session(
-        chat,
-        replayed_updates
-    )
     local claude_headers = entry.adapter == 'claude_code' and restored_headers
     local messages, replay_headers = restored_messages(parent_updates, claude_headers)
     chat._acp_restored_messages = messages
-    restore_header_metadata(chat, claude_headers and replay_headers or restored_headers)
+    restore_header_metadata(
+        chat,
+        claude_headers and replay_headers or restored_headers,
+        restored_context_model
+    )
     for _, context in ipairs(restored_context) do
         chat.context:add({
             id = ('%s %s'):format(context.icon, context.path),
@@ -469,6 +478,7 @@ local function load_entry(chat, entry)
         chat:set_title(entry.title)
         restored_event.title = entry.title
     end
+    chat:update_metadata()
     utils.fire('ACPChatRestored', restored_event)
 end
 
