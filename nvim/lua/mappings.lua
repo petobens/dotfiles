@@ -339,8 +339,12 @@ vim.keymap.set('n', '<Leader>mt', 'q=', {
 })
 vim.keymap.set('n', '<Leader>mx', function()
     local ns = vim.api.nvim_create_namespace('nvim.multicursor')
-    vim.api.nvim_buf_clear_namespace(0, ns, 0, -1)
-end, { desc = '[M]ulticursor: clear/e[x]it' })
+    if #vim.api.nvim_buf_get_extmarks(0, ns, 0, -1, { limit = 1 }) > 0 then
+        vim.api.nvim_buf_clear_namespace(0, ns, 0, -1)
+    else
+        vim.cmd.normal({ 'gQ', bang = true })
+    end
+end, { desc = '[M]ulticursor: e[x]it or restore' })
 
 -- Misc
 vim.keymap.set('n', '<Leader>mr', 'q', { desc = '[M]acro [r]ecording: start/stop' })
