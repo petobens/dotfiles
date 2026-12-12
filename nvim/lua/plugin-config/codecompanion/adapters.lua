@@ -72,6 +72,7 @@ function M.codex()
     return extend('codex', {
         handlers = { request = { build_messages = acp_messages } },
         env = {
+            CODEX_PATH = '/usr/bin/codex',
             GITHUB_TOKEN = GITHUB_TOKEN,
         },
         commands = {

@@ -801,6 +801,10 @@ The update restarts the server. Check that `appServerVersion` matches
 Use the plain update command: `--from-cli` pins a copy of the installed CLI
 instead of using the production update channel.
 
+CodeCompanion sets `CODEX_PATH=/usr/bin/codex` so `codex-acp` uses the CLI
+updated by `yay`. Its bundled CLI can lag behind and reject new models.
+After an upgrade, restart Neovim and open a fresh Codex chat.
+
 If TeX Live reports an older local release, follow the
 [yearly upgrade instructions](https://tug.org/texlive/upgrade.html),
 preserving `~/texmf`, then rerun `./setup/install.sh --latex` to apply the
