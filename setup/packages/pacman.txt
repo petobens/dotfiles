@@ -182,6 +182,7 @@ github-cli
 googleworkspace-cli
 imagemagick
 just
+libghostty-vt
 lua
 luacheck
 luarocks
