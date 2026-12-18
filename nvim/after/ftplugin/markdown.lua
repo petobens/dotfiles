@@ -2,8 +2,12 @@ if vim.bo.buftype ~= '' then
     return
 end
 
--- Options
-vim.opt_local.foldlevel = 2
+-- Neovim reruns this file on reload. Setting foldlevel again resets manual folds
+if not vim.b.markdown_foldlevel_set then
+    vim.opt_local.foldlevel = 2
+    vim.b.markdown_foldlevel_set = true
+end
+
 local indent_width = vim.fs.root(0, 'zensical.toml') and 4 or 2
 vim.opt_local.shiftwidth = indent_width
 vim.opt_local.softtabstop = indent_width
