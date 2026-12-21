@@ -966,41 +966,6 @@ cam -l
 
 Missing optional hardware is not an installation failure.
 
-#### Temporary NvPCR workaround on the ThinkPad
-
-On 2026-09-26, the ThinkPad X1 Carbon received a workaround for systemd 262-1
-NvPCR failures
-([upstream issue](https://github.com/systemd/systemd/issues/43848)):
-four `/etc/nvpcr/*.nvpcr`
-overrides point to `/dev/null`, and the product/login measurement services
-are masked. Normal TPM setup and boot measurements remain enabled; reboot
-verification passed. The installer does not apply this workaround.
-
-On 2026-10-03, a boot-image rebuild with mkinitcpio 42.2 brought back the
-early TPM setup failure: its systemd hook includes the vendor NvPCR files
-without the local masks. `/etc/initcpio/install/nvpcr-overrides` now copies
-the existing `/dev/null` masks into the initramfs, enabled by
-`/etc/mkinitcpio.conf.d/90-nvpcr-overrides.conf`. The boot images were rebuilt;
-confirmation that the warning is gone requires a reboot.
-
-Wait for an upstream fix, then remove the overrides below. Package upgrades
-do not remove them automatically:
-
-```bash
-for name in cryptsetup hardware login verity; do
-    path="/etc/nvpcr/$name.nvpcr"
-    if [[ $(readlink "$path") == /dev/null ]]; then
-        sudo rm "$path"
-    fi
-done
-sudo systemctl unmask systemd-pcrproduct.service systemd-pcrlogin@.service
-sudo rm /etc/mkinitcpio.conf.d/90-nvpcr-overrides.conf \
-    /etc/initcpio/install/nvpcr-overrides
-sudo mkinitcpio -P
-```
-
-Reboot and check `systemctl --failed` and `journalctl -b -p err`.
-
 #### Manual connection and media tests
 
 The report cannot verify these interactions. Test password-based SSH from
