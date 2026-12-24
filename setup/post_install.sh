@@ -340,8 +340,9 @@ gopass config generate.autoclip false
 gopass config core.notifications false
 gopass config mounts.path "$HOME/.password-store"
 
-section 'Installing Codex Slack plugin'
+section 'Configuring Codex remote control and Slack plugin'
 if command -v codex > /dev/null; then
+    codex app-server daemon enable-remote-control
     if codex login status > /dev/null 2>&1; then
         codex plugin add slack@openai-curated-remote
     else
