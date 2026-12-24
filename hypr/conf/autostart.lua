@@ -13,7 +13,8 @@ hl.on('hyprland.start', function()
     hl.exec_cmd('mako')
     hl.exec_cmd('hypridle')
     hl.exec_cmd('systemctl --user start hyprpolkitagent')
-    hl.exec_cmd('voxtype')
+    -- Intel Iris Xe produces garbled Whisper transcripts with Vulkan
+    hl.exec_cmd('env VK_LOADER_DRIVERS_DISABLE=* voxtype')
     hl.exec_cmd('udiskie')
     hl.exec_cmd(scripts .. 'battery_monitor')
 
