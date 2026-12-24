@@ -204,7 +204,8 @@ sudo systemctl enable --now \
     avahi-daemon.service \
     cups.service \
     sshd.service \
-    systemd-timesyncd
+    systemd-timesyncd \
+    tailscaled.service
 if ! systemd-detect-virt --vm --quiet; then
     sudo systemctl enable fwupd-refresh.timer
     sudo systemctl enable --now intel_lpmd.service

@@ -20,6 +20,7 @@ reflector
 snap-pac
 snapper
 systemd-ukify
+tailscale
 terminus-font
 ufw
 wireless-regdb

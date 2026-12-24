@@ -172,6 +172,7 @@ expected_services=(
     sshd.service
     systemd-boot-update.service
     systemd-timesyncd.service
+    tailscaled.service
     tlp.service
     ufw.service
 )

@@ -726,6 +726,9 @@ The post-install step applies the system configuration:
   domain until Wi-Fi learns the access point's country. UFW denies unsolicited
   inbound traffic, allows outgoing traffic, rate-limits recovery SSH, and
   permits LocalSend on TCP and UDP port 53317 and mDNS on UDP port 5353.
+  [Tailscale's rules](https://tailscale.com/docs/reference/netfilter-modes)
+  can accept traffic before UFW applies its SSH rate limit. Use Tailscale
+  access controls to restrict which devices can reach the laptop.
 - **Desktop integration:** Configures Gopass and MIME defaults, unlocks GNOME
   Keyring at console login, and keeps the keyring password synchronized with
   the login password. It selects the dark color scheme, the `Adwaita-dark` GTK
@@ -859,6 +862,29 @@ portals and graphical user services the correct systemd lifecycle without a
 separate session manager.
 
 ## Verification and testing
+
+### Connect from a phone
+
+Post-install starts Tailscale. To join your private network while keeping
+the laptop's DNS settings, run these commands and follow the sign-in link.
+
+```bash
+sudo tailscale up --accept-dns=false
+tailscale ip -4
+ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+```
+
+Sign in to [Tailscale](https://tailscale.com/download) on the phone with the
+same account. In an SSH client, use the laptop's Tailscale IP, port 22 and
+your Linux username. Compare the Ed25519 fingerprint before accepting it.
+
+On the laptop, run `tms work` in Fish, change to the project directory and
+start `codex` or `claude`. Both Fish functions use `pass` to read the GitHub
+token. If GPG needs a passphrase, the prompt may appear on the laptop.
+
+Keep the laptop awake and online. From the phone's SSH shell, run `tms work`
+to rejoin the session or `tms` to choose another. Reconnecting to a running
+agent skips the token lookup. Press Ctrl-a then d to detach.
 
 ### Connect Slack
 
