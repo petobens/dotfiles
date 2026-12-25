@@ -30,6 +30,15 @@ set -g fish_transient_prompt 1
 fish_config theme choose onedarkish
 isatty stdin; and stty -ixon
 
+# GPG passphrase prompts
+isatty stdin; and set -gx GPG_TTY (tty)
+if set -q TMUX TMUX_PANE
+    # Let pinentry check the latest attachment even for long-running commands
+    set -gx PINENTRY_USER_DATA "tmux:$TMUX_PANE:$TMUX"
+else if set -q SSH_CONNECTION
+    set -gx PINENTRY_USER_DATA curses
+end
+
 # Key bindings
 set -g fish_vi_force_cursor 1
 set -g fish_cursor_default block
@@ -164,6 +173,7 @@ abbr -a ghr 'gh repo'
 
 # AI abbreviations
 abbr -a aisp ai_session_prune
+abbr -a aisr ai_session_resume
 abbr -a aisu ai_session_usage
 
 # Python abbreviations

@@ -270,6 +270,24 @@ function tms --description 'Create or select a tmux session'
     end
 end
 
+# AI sessions
+function ai_session_resume --description 'Pick a Claude or Codex session and resume it'
+    set -l selection (ai_session_list | fzf --ansi --delimiter='\t' --with-nth='{4}  {5}' --accept-nth=1..3 \
+        --pointer='▸' --highlight-line --gutter=' ' --color='bg+:#343b47,fg+:#ffffff,info:#828997' \
+        --with-shell='sh -c' --bind='focus:transform-prompt:printf " %s  " {4}' \
+        --scheme=history --wrap=word --border-label='AI Sessions')
+    or return
+    set -l session (string split \t -- "$selection")
+    # Claude only finds a session from the directory where it started
+    builtin cd -- "$session[3]"; or return
+    switch "$session[1]"
+        case claude
+            claude --resume "$session[2]"
+        case codex
+            codex resume "$session[2]"
+    end
+end
+
 # Bluetooth devices
 function bt --description 'Manage Bluetooth devices with FZF'
     set -l out (bluetoothctl devices 2>/dev/null | fzf \

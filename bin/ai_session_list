@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""List Claude Code and Codex sessions for fzf, most recent first.
+
+Print tab-separated agent, session ID, directory, icon and display label.
+Prefer CodeCompanion's cached titles over the agents' own titles.
+"""
+
+import json
+import time
+from collections.abc import Iterator
+from itertools import islice
+from pathlib import Path
+
+CLAUDE_ROOT = Path.home() / ".claude" / "projects"
+CODEX_ROOT = Path.home() / ".codex" / "sessions"
+TITLE_CACHE = Path.home() / ".local/share/nvim/codecompanion/acp-session-titles.json"
+
+
+def records(path: Path, limit: int | None = None) -> Iterator[dict]:
+    """Skip incomplete records in sessions being written or pruned."""
+    try:
+        with path.open(errors="replace") as fh:
+            for line in islice(fh, limit):
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(record, dict):
+                    yield record
+    except OSError:
+        return
+
+
+def sessions() -> Iterator[tuple[Path, str, str, str, str]]:
+    """Yield the file, agent, ID, working directory and title for each session."""
+    try:
+        cache = json.loads(TITLE_CACHE.read_text())
+    except (OSError, ValueError):
+        cache = {}
+    titles = {
+        key: entry["title"]
+        for key, entry in (cache.items() if isinstance(cache, dict) else ())
+        if isinstance(entry, dict) and isinstance(entry.get("title"), str)
+    }
+
+    for path in CLAUDE_ROOT.glob("*/*.jsonl"):
+        title = titles.get(f"claude_code:{path.stem}")
+        cwd = fallback = ""
+        for row in records(path, 500):
+            cwd = cwd or row.get("cwd")
+            if cwd and title:
+                break
+            if isinstance(name := row.get("aiTitle"), str) and name:
+                fallback = name
+        if isinstance(cwd, str) and cwd:
+            yield path, "claude", path.stem, cwd, title or fallback
+
+    # Codex appends renames, so the last entry for an ID wins
+    native = {
+        row["id"]: row["thread_name"]
+        for row in records(CODEX_ROOT.parent / "session_index.jsonl")
+        if isinstance(row.get("id"), str) and isinstance(row.get("thread_name"), str)
+    }
+
+    for path in CODEX_ROOT.glob("**/rollout-*.jsonl"):
+        head = records(path, 50)
+        meta = next((r for r in head if r.get("type") == "session_meta"), {})
+        match meta.get("payload"):
+            case {"source": {"subagent": _}}:
+                continue
+            case {"id": str(sid), "cwd": str(cwd)} if sid:
+                title = titles.get(f"codex:{sid}") or native.get(sid, "")
+                yield path, "codex", sid, cwd, title
+
+
+def main() -> None:
+    """Print one tab-separated row per session."""
+    rows = []
+    muted, reset = "\033[38;5;245m", "\033[0m"
+    # Nerd Font logos in the terminal's One Dark palette
+    agents = {"claude": ("", 11), "codex": ("", 6)}
+    for path, agent, session_id, cwd, title in sessions():
+        if not cwd.startswith("/") or not cwd.isprintable():
+            continue
+        if session_id.startswith("-") or not session_id.isprintable():
+            continue
+        try:
+            mtime = path.stat().st_mtime
+        except OSError:
+            continue
+        clean = "".join(filter(str.isprintable, " ".join(title.split())))
+        date = time.strftime("%m-%d %H:%M", time.localtime(mtime))
+        logo, color = agents[agent]
+        accent = f"\033[38;5;{color}m"
+        label = (
+            f"{accent}{agent.capitalize():<6}{reset}  {muted}{date}{reset}  "
+            f"{clean or session_id}  {muted}· {Path(cwd).name or '/'}{reset}"
+        )
+        rows.append(
+            (mtime, f"{agent}\t{session_id}\t{cwd}\t{accent}{logo}{reset}\t{label}")
+        )
+
+    for _, row in sorted(rows, reverse=True):
+        print(row)
+
+
+if __name__ == "__main__":
+    main()

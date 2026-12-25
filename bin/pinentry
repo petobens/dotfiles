@@ -1,6 +1,20 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+mode=${PINENTRY_USER_DATA:-}
+if [[ $mode == tmux:* ]]; then
+    # If you reconnect from your phone, the shell still has its original environment.
+    # Check tmux for SSH so the passphrase prompt opens in the terminal
+    IFS=: read -r _ pane server <<< "$mode"
+    if connection=$(TMUX="$server" tmux show-environment -t "$pane" SSH_CONNECTION 2> /dev/null) &&
+        [[ $connection == SSH_CONNECTION=* ]]; then
+        mode=curses
+    fi
+fi
+if [[ $mode == curses ]]; then
+    exec /usr/bin/pinentry-curses "$@"
+fi
+
 export GDK_DPI_SCALE=0.93
 if hyprctl monitors -j 2> /dev/null |
     jq -e 'any(.[]; .focused and .scale > 1)' > /dev/null 2>&1; then
