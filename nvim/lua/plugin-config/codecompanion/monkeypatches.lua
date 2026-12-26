@@ -107,6 +107,19 @@ local function patch_acp_cwd()
     end
 end
 
+local function patch_steering_responses()
+    local finish = require('plugin-config.codecompanion.helpers').acp.finish_steering
+    local connection = require('codecompanion.acp')
+    local store = connection.store_rpc_response
+    connection.store_rpc_response = function(self, response)
+        -- Upstream forwards every RPC error to the running prompt, ending it
+        if not vim.startswith(tostring(response.id), 'steer:') then
+            return store(self, response)
+        end
+        finish(self, response.id, response.result, response.error)
+    end
+end
+
 local function patch_image_paths()
     -- ACP image blocks discard local paths, so persist each path as hidden text
     -- that can be recovered when the agent session is restored
@@ -183,6 +196,7 @@ function M.apply()
     patch_acp_model_choices()
     patch_tool_approval_notification()
     patch_acp_cwd()
+    patch_steering_responses()
     patch_image_paths()
     patch_acp_context_window()
     patch_review_comments()

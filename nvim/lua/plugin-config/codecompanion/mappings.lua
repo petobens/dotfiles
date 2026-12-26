@@ -124,6 +124,11 @@ function M.chat_keymaps()
             description = 'Send message',
             callback = send_message,
         },
+        steer = {
+            modes = { n = '<A-r>', i = '<A-r>' },
+            description = 'Redirect the running ACP turn',
+            callback = acp_helpers.steer,
+        },
         stop = { modes = { n = '<C-x>', i = '<C-x>' } },
         yank_code = { modes = { n = '<C-y>', i = '<C-y>' } },
         -- Navigation

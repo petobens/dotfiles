@@ -421,6 +421,91 @@ function M.acp.codex_config()
     }
 end
 
+-- Ignore late replies and timeouts for completed requests
+function M.acp.finish_steering(conn, id, result, err)
+    local callback = conn._pending_callbacks[id]
+    if callback then
+        conn._pending_callbacks[id] = nil
+        callback(result and result.outcome, err and err.message)
+    end
+end
+
+function M.acp.steer(chat)
+    local conn, turn = chat.acp_connection, chat.current_request
+    local warn = vim.log.levels.WARN
+    if not conn or not turn or not turn.prompt then
+        return vim.notify('No running ACP turn', warn)
+    end
+    if not vim.tbl_get(conn._agent_info, '_meta', 'steering', 'supported') then
+        return vim.notify('This agent does not support steering', warn)
+    end
+
+    local session = conn.session_id
+    local function current_session()
+        return vim.api.nvim_buf_is_valid(chat.bufnr)
+            and chat.acp_connection == conn
+            and conn.session_id == session
+            and not turn.cancelled
+    end
+
+    vim.ui.input({ prompt = 'Steer: ' }, function(input)
+        local text = vim.trim(input or '')
+        if text == '' or not current_session() then
+            return
+        end
+
+        local function follow_up()
+            -- Queue until the original prompt finishes on the client
+            if chat.current_request == turn then
+                return chat:btw(text)
+            end
+            local parser = require('codecompanion.interactions.chat.parser')
+            if chat.current_request or parser.messages(chat, chat.header_line) then
+                return vim.notify('Chat changed. Not sent: ' .. text, warn)
+            end
+            M.chat.submit_user_message(chat, text)
+        end
+        if chat.current_request ~= turn then
+            return follow_up()
+        end
+
+        local id = 'steer:' .. conn._state.id_gen:next()
+        local rpc = require('codecompanion.utils.jsonrpc')
+        local request = rpc.request(id, '_session/steering', {
+            sessionId = session,
+            prompt = { { type = 'text', text = text } },
+            -- Let CodeCompanion own the next turn if this one just finished
+            _meta = { steering = { idleBehavior = 'promptRequired' } },
+        })
+        if not conn:write_message(conn.methods.encode(request) .. '\n') then
+            local error_msg = 'Could not send steering message: ' .. text
+            return vim.notify(error_msg, vim.log.levels.ERROR)
+        end
+        conn._pending_callbacks[id] = function(outcome, reason)
+            if not current_session() then
+                return
+            elseif outcome == 'promptRequired' then
+                return follow_up()
+            elseif outcome ~= 'injected' then
+                local warning = 'Steering: ' .. (reason or 'delivery unconfirmed')
+                return vim.notify(warning .. '. Message: ' .. text, warn)
+            end
+
+            local message = { role = config.constants.USER_ROLE, content = text }
+            -- Keep the correction in history without resending it on the next turn
+            chat:add_message(message, { _meta = { sent = true } })
+            if chat.current_request ~= turn then
+                return vim.notify('Steered: ' .. text)
+            end
+            chat:add_buf_message(message, { force_role = true })
+            chat:add_buf_message({ role = config.constants.LLM_ROLE, content = '' })
+        end
+        vim.defer_fn(function()
+            M.acp.finish_steering(conn, id)
+        end, 10000)
+    end)
+end
+
 -- ACP session state
 local function acp_value_is_plan(value)
     local text = (tostring(value.value or '') .. tostring(value.name or '')):lower()
