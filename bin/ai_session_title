@@ -12,6 +12,7 @@ Run with -n/--dry-run to preview, --all to force-regenerate every title.
 import argparse
 import http.client
 import json
+import os
 import re
 import subprocess
 import time
@@ -249,7 +250,9 @@ def generate_title(key: str, transcript: str) -> str | None:
 
 
 def get_api_key() -> str | None:
-    """Read the OpenAI key from pass."""
+    """Reuse the picker's key when available, otherwise read it from pass."""
+    if key := os.environ.get("OPENAI_API_KEY"):
+        return key
     try:
         out = subprocess.run(
             ["pass", "show", PASS_ENTRY],

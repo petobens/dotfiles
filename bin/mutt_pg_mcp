@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Start a read-only Postgres MCP server for the Mutt database through the SSM
-# tunnel. Credentials are read from pass at launch, so no agent configuration
+# tunnel. Credentials are read from pass on first use, so no agent configuration
 # stores them. The bare URI makes Postgres take every connection setting from
 # the PG* variables, so special characters in the password need no URL escaping
 repo=$(dirname "$(dirname "$(readlink -f "$0")")")

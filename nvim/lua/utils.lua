@@ -141,7 +141,7 @@ end
 
 -- Pass
 local pass_cache = {}
-function M.resolve_pass(path)
+function M.resolve_pass(path, cached_only)
     vim.validate('path', path, 'string')
 
     local normalized_path = vim.trim(path)
@@ -149,7 +149,7 @@ function M.resolve_pass(path)
         return nil, 'pass path must not be empty'
     end
 
-    if pass_cache[normalized_path] then
+    if cached_only or pass_cache[normalized_path] then
         return pass_cache[normalized_path]
     end
 

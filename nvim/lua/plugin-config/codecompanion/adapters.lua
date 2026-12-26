@@ -9,13 +9,13 @@ local build_messages = require('codecompanion.adapters.acp.helpers').build_messa
 local M = {}
 
 -- Helpers
-local function credential(env_var, pass_entry)
+local function credential(env_var, pass_entry, cached_only)
     return function()
         local value = vim.env[env_var]
         if value and value ~= '' then
             return value
         end
-        return u.resolve_pass(pass_entry)
+        return u.resolve_pass(pass_entry, cached_only)
     end
 end
 
@@ -34,14 +34,25 @@ local function acp_messages(self, args)
 end
 
 -- Credentials
-local GITHUB_TOKEN = credential('GITHUB_TOKEN', 'git/github/petobens/api-key')
-local OPENAI_API_KEY = credential('OPENAI_API_KEY', 'openai/yahoomail/apikey')
+local openai_entry = 'openai/yahoomail/apikey'
+local openai_key = credential('OPENAI_API_KEY', openai_entry)
+M.cached_openai_key = credential('OPENAI_API_KEY', openai_entry, true)
+local github_token = credential('GITHUB_TOKEN', 'git/github/petobens/api-key')
+
+local function acp_token()
+    local token = github_token()
+    if token then
+        -- Load the title key before a long reply outlasts GPG's cache
+        openai_key()
+    end
+    return token
+end
 
 -- Inline editing and background titles
 function M.openai_gpt_6_luna()
     return extend('openai', {
         name = 'openai_gpt_6_luna',
-        env = { api_key = OPENAI_API_KEY },
+        env = { api_key = openai_key },
         schema = {
             model = {
                 default = 'gpt-6-luna',
@@ -73,7 +84,7 @@ function M.codex()
         handlers = { request = { build_messages = acp_messages } },
         env = {
             CODEX_PATH = '/usr/bin/codex',
-            GITHUB_TOKEN = GITHUB_TOKEN,
+            GITHUB_TOKEN = acp_token,
         },
         commands = {
             default = {
@@ -98,7 +109,7 @@ function M.claude_code()
         handlers = { request = { build_messages = acp_messages } },
         env = {
             CLAUDE_CODE_EXECUTABLE = '/usr/bin/claude',
-            GITHUB_TOKEN = GITHUB_TOKEN,
+            GITHUB_TOKEN = acp_token,
         },
         defaults = {
             system_prompt = false,

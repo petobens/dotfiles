@@ -1,3 +1,4 @@
+local adapters = require('plugin-config.codecompanion.adapters')
 local native = require('codecompanion.interactions.background.builtin.chat_make_title')
 local utils = require('codecompanion.utils')
 
@@ -28,7 +29,8 @@ local TITLE_SCHEMA = {
 function M.request(background, chat)
     local cycle = chat.cycle or 1
     local completed_turns = cycle - 1
-    if chat._title_pinned then
+    -- A cancelled unlock at startup should not prompt again after a reply
+    if chat._title_pinned or not adapters.cached_openai_key() then
         return
     end
     -- Supersede a request from an earlier turn that never completed (e.g. a

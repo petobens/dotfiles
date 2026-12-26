@@ -1,3 +1,4 @@
+local adapters = require('plugin-config.codecompanion.adapters')
 local codecompanion = require('codecompanion')
 local registry = require('codecompanion.interactions.shared.registry')
 local utils = require('codecompanion.utils')
@@ -219,7 +220,9 @@ local function refresh_titles(picker, entries)
     for i = 1, math.min(15, #entries) do
         cmd[#cmd + 1] = entries[i].path
     end
-    vim.system(cmd, { text = true }, function(obj)
+    local key = adapters.cached_openai_key()
+    local opts = { text = true, env = { OPENAI_API_KEY = key } }
+    vim.system(cmd, opts, function(obj)
         if
             obj.code ~= 0
             or tonumber((obj.stdout or ''):match('generated (%d+)')) == 0
