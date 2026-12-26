@@ -49,6 +49,7 @@ bat
 bind
 caligula
 curl
+duckdb
 dust
 eza
 fastfetch

@@ -107,6 +107,7 @@ alias cp 'cp -i'
 alias df 'df -h'
 alias diff 'diff -u --color'
 alias dog bat
+alias dq 'duckdb -c'
 alias ds dust
 alias ff fastfetch
 alias fm yazi
