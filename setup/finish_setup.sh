@@ -149,7 +149,7 @@ if [[ ! -d $password_store_dir/.git ]]; then
     gopass clone --path "$password_store_dir" "$pass_repo"
 fi
 
-section 'Restoring Google Workspace client configuration'
+section 'Restoring Google Workspace credentials (gws)'
 gws_config_dir=${XDG_CONFIG_HOME:-$HOME/.config}/gws
 if [[ ! -e $gws_config_dir/client_secret.json ]]; then
     install -d -m700 "$gws_config_dir"
@@ -162,6 +162,21 @@ if [[ ! -e $gws_config_dir/client_secret.json ]]; then
         mv -- "$temporary_client" "$gws_config_dir/client_secret.json"
         trap - EXIT
     )
+fi
+
+section 'Registering official Google Workspace credentials (gwscli)'
+gwscli_client=${XDG_CONFIG_HOME:-$HOME/.config}/gwscli/client_credentials.json
+# Re-registering clears saved tokens
+if [[ ! -e $gwscli_client ]]; then
+    (
+        temporary_client=$(mktemp --suffix=.json) || exit 1
+        trap 'rm -f -- "$temporary_client"' EXIT
+        gopass --nosync show --nofuzzysearch --noparsing \
+            gcloud/gwscli-official/client-secret-json > "$temporary_client" &&
+            jq -e '.installed | .client_id and .client_secret' "$temporary_client" > /dev/null &&
+            gwscli auth setup --oauth_client_file="$temporary_client" &&
+            [[ -s $gwscli_client ]]
+    ) || printf 'Warning: gwscli registration incomplete. See the Workspace setup notes.\n'
 fi
 
 section 'Cloning private repositories'
@@ -188,3 +203,8 @@ timeout 30 gh auth status --active --hostname github.com > /dev/null 2>&1 ||
     printf '\033[93mWarning: GitHub check failed. Run gh auth login.\033[0m\n'
 timeout 30 gws drive files list --params '{"pageSize":1,"fields":"files(id)"}' > /dev/null 2>&1 ||
     printf '\033[93mWarning: Workspace check failed. Run gws auth login.\033[0m\n'
+if [[ -s $gwscli_client ]]; then
+    timeout 30 gwscli drive list_recent_files --pageSize 1 --excludeContentSnippets > /dev/null 2>&1 ||
+        printf 'gwscli Drive check failed. To sign in, run: %s\n' \
+            'gwscli auth login drive docs sheets slides gmail calendar --bundle=readonly'
+fi

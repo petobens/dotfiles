@@ -35,6 +35,7 @@ npm config set prefix "$HOME/.npm-global"
 npm_packages=(
     @agentclientprotocol/claude-agent-acp
     @agentclientprotocol/codex-acp
+    @googleworkspace/gwscli
     oxfmt
     oxlint
 )
