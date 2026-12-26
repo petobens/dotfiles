@@ -16,6 +16,7 @@
 [browser "system-open"]
     cmd = ~/.config/hypr/scripts/system_open
 [credential]
+    helper = cache --timeout=3600
     helper = /usr/share/git/credential/netrc/git-credential-netrc.perl -f ~/.netrc.gpg
 [alias]
     pushf = push --force-with-lease
