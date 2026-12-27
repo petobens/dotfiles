@@ -6,6 +6,7 @@ local u = require('utils')
 local acp_sessions = require('plugin-config.codecompanion.pickers.acp_sessions')
 local acp_helpers = require('plugin-config.codecompanion.helpers').acp
 local chat_helpers = require('plugin-config.codecompanion.helpers').chat
+local loops = require('plugin-config.codecompanion.loops')
 local open_chats = require('plugin-config.codecompanion.pickers.open_chats')
 local repo_helpers = require('plugin-config.codecompanion.helpers').repo
 local skills_picker = require('plugin-config.codecompanion.pickers.skills')
@@ -267,6 +268,10 @@ local function setup_codecompanion_filetype_mappings(e)
     vim.keymap.set('n', '<Leader>pm', function()
         acp_helpers.toggle_plan_mode(codecompanion.buf_get_chat(bufnr))
     end, { buf = bufnr, desc = '[P]lan [m]ode: toggle' })
+
+    vim.keymap.set('n', '<Leader>al', function()
+        loops.review.toggle(codecompanion.buf_get_chat(bufnr))
+    end, { buf = bufnr, desc = '[A]gent review [l]oop: toggle' })
 
     vim.keymap.set('n', '<Leader>ys', yank_session_id, {
         buf = bufnr,
