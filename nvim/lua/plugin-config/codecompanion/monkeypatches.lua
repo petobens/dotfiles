@@ -164,6 +164,57 @@ local function patch_acp_context_window()
     end
 end
 
+local function patch_acp_turn_completion()
+    local Connection = require('codecompanion.acp')
+    local Prompt = require('codecompanion.acp.prompt_builder')
+    local handle_message = Connection.handle_incoming_request_or_notification
+    local handle_done = Prompt.handle_done
+
+    Prompt.handle_done = function(self, reason)
+        local conn = self.connection
+        -- The chat completion handler ignores the stop reason and assumes success
+        if conn.chat and reason and reason ~= 'end_turn' then
+            conn.chat.status = 'error'
+        end
+        if not conn.chat or conn.adapter.name ~= 'codex' or reason ~= 'end_turn' then
+            return handle_done(self, reason)
+        end
+        -- Codex answers /goal after the first turn and starts the rest itself
+        -- Each new idle interval replaces the timer for the previous turn
+        local timer
+        timer = vim.defer_fn(function()
+            if
+                conn._active_prompt == self
+                and self._idle_timer == timer
+                and self._codex_status ~= 'active'
+            then
+                handle_done(self, reason)
+            end
+        end, 200)
+        self._idle_timer = timer
+    end
+
+    Connection.handle_incoming_request_or_notification = function(self, message)
+        local prompt = self._active_prompt
+        local params = type(message) == 'table' and message.params
+        local status = prompt
+            and params
+            and params.sessionId == self.session_id
+            and vim.tbl_get(params, 'update', '_meta', 'codex', 'threadStatus', 'type')
+        if status and status ~= prompt._codex_status then
+            prompt._codex_status = status
+            if prompt._idle_timer then
+                if status == 'active' then
+                    prompt.handlers.message_chunk('\n\n')
+                else
+                    prompt:handle_done('end_turn')
+                end
+            end
+        end
+        return handle_message(self, message)
+    end
+end
+
 local function patch_review_comments()
     local review = require('codecompanion.interactions.code_review')
     local ui = require('codecompanion.interactions.code_review.ui')
@@ -199,6 +250,7 @@ function M.apply()
     patch_steering_responses()
     patch_image_paths()
     patch_acp_context_window()
+    patch_acp_turn_completion()
     patch_review_comments()
 
     applied = true
