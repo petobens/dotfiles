@@ -1,7 +1,8 @@
 local adapters = require('codecompanion.adapters')
 local parser = require('codecompanion.interactions.chat.parser')
 
-local chat_helpers = require('plugin-config.codecompanion.helpers').chat
+local helpers = require('plugin-config.codecompanion.helpers')
+local state = helpers.state
 
 local M = {
     review = {},
@@ -36,7 +37,9 @@ end
 local review = {
     max_reviews = 3,
     reviewers = { codex = 'claude_code', claude_code = 'codex' },
-    instructions = 'Do not edit files. End with `Ready to commit` or '
+    instructions = 'Do not edit files. Check edge cases and test coverage. '
+        .. 'Look for simplifications that preserve clarity and safeguards. '
+        .. 'Only material issues should block approval. End with `Ready to commit` or '
         .. '`Not ready to commit` alone on the last line.',
     -- Both chat buffers point to the same loop
     running = {},
@@ -44,6 +47,10 @@ local review = {
 
 function review.notify(message, level)
     vim.notify('Review loop: ' .. message, level or vim.log.levels.WARN)
+end
+
+function review.info(format, ...)
+    review.notify(string.format(format, ...), vim.log.levels.INFO)
 end
 
 function review.finish(loop, message, level)
@@ -62,7 +69,7 @@ function review.send(loop, chat, content)
     end
     loop.waiting = chat
     if content then
-        chat_helpers.submit_user_message(chat, content)
+        helpers.chat.submit_user_message(chat, content)
     else
         chat:submit()
     end
@@ -77,25 +84,21 @@ function review.request_review(loop)
         return review.finish(loop, 'stopped, no implementation session to review')
     end
     loop.count = loop.count + 1
-    review.notify(
-        string.format('review %d of %d', loop.count, review.max_reviews),
-        vim.log.levels.INFO
+    local request = string.format(
+        'Use your `review-diff` skill to review the uncommitted changes '
+            .. 'from session `%s`, including new files. ',
+        conn.session_id
     )
-    local request = 'Use your `review-diff` skill to review the '
     if loop.count == 1 then
-        request = string.format(
-            '%suncommitted changes from session `%s`, including new files. %s',
-            request,
-            conn.session_id,
-            review.instructions
-        )
+        request = request
+            .. 'Include worthwhile non-blocking fixes even if you approve. '
+            .. review.instructions
     else
-        request = string.format(
-            "%supdated changes. %s The author's reply to your last review:\n%s",
-            request,
-            review.instructions,
-            quote(last_reply(loop.implementer))
-        )
+        request = request
+            .. 'Verify the fixes and reassess any remaining issues. '
+            .. review.instructions
+            .. " The author's reply to your last review:\n"
+            .. quote(last_reply(loop.implementer))
     end
     review.send(loop, loop.reviewer, request)
 end
@@ -103,15 +106,18 @@ end
 function review.handle_verdict(loop)
     local reply = last_reply(loop.reviewer)
     local verdict = reply:match('[^\n]*$'):lower():gsub('[*`.]', '')
-    if verdict == 'ready to commit' then
-        return review.finish(loop, verdict, vim.log.levels.INFO)
-    elseif verdict ~= 'not ready to commit' then
+    -- The first approval can still contain useful suggestions for the author
+    if verdict ~= 'ready to commit' and verdict ~= 'not ready to commit' then
         return review.finish(loop, 'stopped, the review has no clear verdict')
+    elseif verdict == 'ready to commit' and loop.count > 1 then
+        local message = string.format('ready to commit after %d reviews', loop.count)
+        return review.finish(loop, message, vim.log.levels.INFO)
     elseif loop.count == review.max_reviews then
         return review.finish(loop, 'not ready to commit after the last review')
     end
-    local request = 'Use your `finish-change` skill to address this review from '
-        .. 'another agent. Do not commit.\n'
+    local request = 'Use your `finish-change` skill to verify this review, including '
+        .. 'optional suggestions. Fix real issues, simplify where useful and test '
+        .. 'the result. Leave sound code alone. Do not commit.\n'
     review.send(loop, loop.implementer, request .. quote(reply))
 end
 
@@ -123,7 +129,7 @@ function review.start(implementer)
     local is_busy = implementer.current_request ~= nil
     local should_submit = not is_busy and has_draft(implementer)
     if not is_busy and not should_submit and last_reply(implementer) == '' then
-        return review.notify('write a request first')
+        return review.notify('write a request or open a chat with completed work')
     end
 
     local loop = {
@@ -138,10 +144,23 @@ function review.start(implementer)
         cwd = implementer.opts.cwd,
         hidden = true,
     })
+    if not loop.reviewer then
+        return review.notify('could not open the reviewer chat')
+    end
+    local agent = state.format_model_label(reviewer)
+    review.info('started %s reviewer (%s)', agent, state.get_chat_name(loop.reviewer))
 
     function loop.callbacks.on_submitted(chat)
         if chat ~= loop.waiting then
             review.finish(loop, 'stopped, another request was submitted')
+        elseif chat == loop.reviewer then
+            review.info('%s reviewing (%d/%d)', agent, loop.count, review.max_reviews)
+        elseif loop.count > 0 then
+            review.info(
+                '%s checking feedback (%s)',
+                state.format_model_label(chat.adapter),
+                state.get_chat_name(chat)
+            )
         end
     end
     function loop.callbacks.on_completed(chat, data)

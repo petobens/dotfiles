@@ -269,9 +269,10 @@ local function setup_codecompanion_filetype_mappings(e)
         acp_helpers.toggle_plan_mode(codecompanion.buf_get_chat(bufnr))
     end, { buf = bufnr, desc = '[P]lan [m]ode: toggle' })
 
-    vim.keymap.set('n', '<Leader>al', function()
+    vim.keymap.set({ 'n', 'i' }, '<A-l>', function()
+        vim.cmd.stopinsert()
         loops.review.toggle(codecompanion.buf_get_chat(bufnr))
-    end, { buf = bufnr, desc = '[A]gent review [l]oop: toggle' })
+    end, { buf = bufnr, desc = 'Toggle agent review loop' })
 
     vim.keymap.set('n', '<Leader>ys', yank_session_id, {
         buf = bufnr,
