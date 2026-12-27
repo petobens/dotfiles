@@ -886,6 +886,21 @@ Keep the laptop awake and online. From the phone's SSH shell, run `tms work`
 to rejoin the session or `tms` to choose another. Reconnecting to a running
 agent skips the token lookup. Press Ctrl-a then d to detach.
 
+### Connect Codex Remote
+
+On a new machine, run these commands in Hyprland. Choose ChatGPT when Codex
+prompts you to sign in, then enter the pairing code in the ChatGPT mobile app.
+
+```bash
+codex login
+systemctl --user daemon-reload
+systemctl --user start codex-remote.service
+codex remote-control pair
+```
+
+Codex Remote starts automatically at future graphical logins while you are
+signed in. Check the running server with `codex app-server daemon version`.
+
 ### Connect Slack
 
 `post_install.sh` installs the Slack plugins. Complete account authorization

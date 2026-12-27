@@ -1,0 +1,12 @@
+[Unit]
+Description=Start Codex Remote at login
+After=graphical-session.target
+
+[Service]
+Type=oneshot
+ExecCondition=/usr/bin/codex login status
+ExecStart=/usr/bin/codex remote-control start
+RemainAfterExit=yes
+
+[Install]
+WantedBy=graphical-session.target

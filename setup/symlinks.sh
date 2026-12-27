@@ -110,6 +110,11 @@ symlink "$repo/config/claude/statusline.sh" "$HOME/.claude/statusline.sh"
 symlink "$repo/config/claude/themes" "$HOME/.claude/themes"
 symlink "$repo/config/codex/config.toml" "$HOME/.codex/config.toml"
 symlink "$repo/config/themes" "$HOME/.codex/themes"
+
+user_units="$HOME/.config/systemd/user"
+symlink "$repo/config/codex/codex-remote.service" "$user_units/codex-remote.service"
+symlink "$user_units/codex-remote.service" "$user_units/graphical-session.target.wants/codex-remote.service"
+
 user_rules="$repo/../ai-harness/rules/USER.md"
 symlink_if_exists "$user_rules" "$HOME/.claude/CLAUDE.md"
 symlink_if_exists "$user_rules" "$HOME/.codex/AGENTS.md"

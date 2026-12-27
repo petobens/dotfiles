@@ -199,6 +199,7 @@ else
 fi
 
 expected_user_services=(
+    codex-remote.service
     gnome-keyring-daemon.socket
     pipewire.service
     pipewire-pulse.service
