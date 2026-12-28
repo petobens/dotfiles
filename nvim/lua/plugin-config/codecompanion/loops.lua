@@ -9,30 +9,27 @@ local M = {
 }
 
 local verdict_format = 'If the session, latest reply or result is unavailable, stop '
-    .. 'and explain why without a verdict. Otherwise, use the loop verdict even if '
-    .. 'a skill specifies another format. End with `Change ready` or `Not ready` '
-    .. 'alone on the last line.'
+    .. 'and explain why without a verdict. Otherwise, override any skill verdict '
+    .. 'format and end with `Change ready` or `Not ready` alone on the last line.'
 
 local requests = {
     review = 'Round %d. Use `analyze-agent-sessions` to identify the original request '
-        .. 'and deliverables in session `%s`. Review without making changes. Inspect '
-        .. 'each actual result against the request using the relevant tools and '
-        .. 'skills. For example, check the live Sheet or Slides deck. Use '
-        .. '`review-diff` only for repository changes, including new files. After '
-        .. 'your independent review, check the latest completed assistant reply in '
-        .. 'that session. Separate optional suggestions from material blockers. '
-        .. 'Approve only if no blockers remain. '
+        .. 'and deliverables in session `%s`. Independently review each actual '
+        .. 'result against the request using relevant tools and skills. Do not '
+        .. 'make changes. Inspect live documents directly. Use `review-diff` only '
+        .. "for repository changes, including new files. Then read the session's "
+        .. 'latest completed assistant reply. Separate optional suggestions from '
+        .. 'material blockers. Approve only if no blockers remain. '
         .. verdict_format,
 
     -- reviewer_id() matches this opening and the finish-change reference
     implement = 'Round %d. Use `analyze-agent-sessions` to read the latest completed '
         .. 'assistant reply in session `%s`. Verify the feedback against the actual '
         .. 'result. Fix real issues within the original scope and permissions, then '
-        .. 'verify the result using the relevant tools and skills. Use `finish-change` '
-        .. 'only for repository changes. Do not commit. Summarize the original work '
-        .. 'and fixes across all rounds in one or two short sentences. Report any '
-        .. 'blockers. If you changed anything this round or blockers remain, use '
-        .. '`Not ready` so the reviewer checks again. '
+        .. 'validate using relevant tools and skills. Use `finish-change` only for '
+        .. 'repository changes. Do not commit. Summarize all work across rounds in '
+        .. 'one or two short sentences. Report blockers. If you changed anything '
+        .. 'this round or blockers remain, use `Not ready`. '
         .. verdict_format,
 }
 
@@ -119,9 +116,9 @@ function review.notify(message, level, loop)
     local prefix = 'Review: '
     if loop then
         prefix = string.format(
-            '[%s → %s] ',
-            state.get_chat_name(loop.implementer),
-            state.get_chat_name(loop.reviewer)
+            '[Chats %s↔%s] ',
+            state.get_chat_name(loop.implementer):gsub('^Chat ', ''),
+            state.get_chat_name(loop.reviewer):gsub('^Chat ', '')
         )
     end
     vim.notify(prefix .. message, level or vim.log.levels.WARN)
@@ -177,10 +174,15 @@ end
 -- Finish once the reviewer approves and the implementer has nothing left to change
 function review.advance(loop, chat)
     local reply = last_reply(chat)
+    if reply == '' then
+        return review.finish(loop, 'stopped, the turn ended without a reply')
+    elseif loop.count == 0 then
+        return review.request_review(loop)
+    end
+
     local verdict = reply:match('[^\n]*$'):lower():gsub('[*`.]', '')
     local is_ready = verdict == 'change ready'
-    -- The initial implementation needs no verdict
-    if loop.count > 0 and not is_ready and verdict ~= 'not ready' then
+    if not is_ready and verdict ~= 'not ready' then
         return review.finish(loop, 'stopped, no clear verdict in the last reply')
     elseif chat == loop.reviewer then
         loop.is_approved = is_ready
@@ -247,7 +249,7 @@ function review.start(implementer)
                 loop.count,
                 reviewing and 1 or 2,
                 state.format_model_label(chat.adapter),
-                reviewing and 'reviewing' or 'checking feedback'
+                reviewing and 'reviewing' or ("addressing %s's feedback"):format(agent)
             )
         end
     end
@@ -305,7 +307,7 @@ function review.start(implementer)
     if should_submit then
         review.send(loop, implementer)
     elseif not implementer.current_request then
-        review.request_review(loop)
+        review.advance(loop, implementer)
     end
 end
 
