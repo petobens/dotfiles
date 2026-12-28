@@ -13,9 +13,11 @@ local verdict_format = 'If the session, latest reply or result is unavailable, s
     .. 'format and end with `Change ready` or `Not ready` alone on the last line.'
 
 local requests = {
-    review = 'Round %d. Use `analyze-agent-sessions` to identify the original request '
-        .. 'and deliverables in session `%s`. Independently review each actual '
-        .. 'result against the request using relevant tools and skills. Do not '
+    review = 'Round %d. You are the reviewer in an iterative review loop. '
+        .. 'Use `analyze-agent-sessions` to identify the current task, '
+        .. 'its requirements, subsequent corrections and deliverables in session '
+        .. '`%s`. Independently review each actual result against the request '
+        .. 'using relevant tools and skills. Do not '
         .. 'make changes. Inspect live documents directly. Use `review-diff` only '
         .. "for repository changes, including new files. Then read the session's "
         .. 'latest completed assistant reply. Separate optional suggestions from '
@@ -23,7 +25,8 @@ local requests = {
         .. verdict_format,
 
     -- reviewer_id() matches this opening and the finish-change reference
-    implement = 'Round %d. Use `analyze-agent-sessions` to read the latest completed '
+    implement = 'Round %d. You are the implementer in an iterative review loop. '
+        .. 'Use `analyze-agent-sessions` to read the latest completed '
         .. 'assistant reply in session `%s`. Verify the feedback against the actual '
         .. 'result. Fix real issues within the original scope and permissions, then '
         .. 'validate using relevant tools and skills. Use `finish-change` only for '
@@ -54,7 +57,7 @@ local function reviewer_id(messages)
         local msg = messages[i]
         if msg.role == 'user' and type(msg.content) == 'string' then
             local id = msg.content:match(
-                '^Round %d+%. Use `analyze%-agent%-sessions` .-in session `([%w-]+)`'
+                '^Round %d+%. .-Use `analyze%-agent%-sessions` .-in session `([%w-]+)`'
                     .. '.-Use `finish%-change`'
             )
             if id then
