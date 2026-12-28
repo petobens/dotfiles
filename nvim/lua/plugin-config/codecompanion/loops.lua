@@ -8,6 +8,27 @@ local M = {
     review = {},
 }
 
+local requests = {
+    lookup = 'Round %d. Use `analyze-agent-sessions` to read the latest completed '
+        .. 'assistant reply in session `%s`. If unavailable, stop and report '
+        .. 'the problem without a verdict. ',
+
+    review = 'Use `review-diff` to review the uncommitted changes from that '
+        .. 'session, including new files. Do not edit files. Check edge cases, test '
+        .. 'coverage and opportunities to simplify safely. Include worthwhile '
+        .. 'optional fixes, but only material issues should block approval. End with '
+        .. '`Ready to commit` or `Not ready to commit` alone on the last line.',
+
+    implement = 'Use `finish-change` to verify that review, including '
+        .. 'optional suggestions. Fix real issues, simplify where useful and test '
+        .. 'the result. Leave sound code alone. Do not commit. Before the verdict, '
+        .. 'summarize the original change and any fixes across all rounds in one '
+        .. 'or two short sentences. Mention any remaining blockers. End with `Ready to '
+        .. 'commit` alone on the last line only if you changed no files and nothing '
+        .. 'is left to fix. Otherwise end with `Not ready to commit` so the reviewer '
+        .. 'checks again.',
+}
+
 -- Chat helpers
 local function has_draft(chat)
     local draft = parser.messages(chat, chat.header_line)
@@ -73,13 +94,7 @@ function review.send(loop, chat, content)
                 'stopped, missing session ID for ' .. state.get_chat_name(source)
             )
         end
-        local lookup = string.format(
-            'Round %d. Use `analyze-agent-sessions` to read the latest completed '
-                .. 'assistant reply in session `%s`. If unavailable, stop and report '
-                .. 'the problem without a verdict. ',
-            loop.count,
-            conn.session_id
-        )
+        local lookup = string.format(requests.lookup, loop.count, conn.session_id)
         helpers.chat.submit_user_message(chat, lookup .. content)
     else
         chat:submit()
@@ -91,12 +106,7 @@ end
 
 function review.request_review(loop)
     loop.count = loop.count + 1
-    local request = 'Use `review-diff` to review the uncommitted changes from that '
-        .. 'session, including new files. Do not edit files. Check edge cases, test '
-        .. 'coverage and opportunities to simplify safely. Include worthwhile '
-        .. 'optional fixes, but only material issues should block approval. End with '
-        .. '`Ready to commit` or `Not ready to commit` alone on the last line.'
-    review.send(loop, loop.reviewer, request)
+    review.send(loop, loop.reviewer, requests.review)
 end
 
 -- Finish once the reviewer approves and the implementer has nothing left to change
@@ -109,18 +119,13 @@ function review.advance(loop, chat)
         return review.finish(loop, 'stopped, no clear verdict in the last reply')
     elseif chat == loop.reviewer then
         loop.is_approved = is_ready
-        local request = 'Use `finish-change` to verify that review, including '
-            .. 'optional suggestions. Fix real issues, simplify where useful and test '
-            .. 'the result. Leave sound code alone. Do not commit. End with `Ready to '
-            .. 'commit` alone on the last line only if you changed no files and nothing '
-            .. 'is left to fix. Otherwise end with `Not ready to commit` so the reviewer '
-            .. 'checks again.'
-        return review.send(loop, loop.implementer, request)
+        return review.send(loop, loop.implementer, requests.implement)
     elseif loop.count >= review.min_reviews and loop.is_approved and is_ready then
-        local message = string.format('ready to commit after %d reviews', loop.count)
+        local message = string.format('ready to commit after %d rounds', loop.count)
         return review.finish(loop, message, vim.log.levels.INFO)
     elseif loop.count == review.max_reviews then
-        return review.finish(loop, 'review limit reached, check the last replies')
+        local message = string.format('%d-round limit reached, check replies', loop.count)
+        return review.finish(loop, message)
     end
     review.request_review(loop)
 end
@@ -130,6 +135,8 @@ function review.start(implementer)
     if not reviewer then
         return review.notify('needs a Codex or Claude chat')
     end
+
+    -- Start from a running turn, a draft or a completed reply
     local is_busy = implementer.current_request ~= nil
     local should_submit = not is_busy and has_draft(implementer)
     if not is_busy and not should_submit and last_reply(implementer) == '' then
@@ -142,6 +149,7 @@ function review.start(implementer)
         count = 0,
         callbacks = {},
     }
+
     -- Remember the pair across runs without keeping closed chats alive
     local Chat = require('codecompanion.interactions.chat')
     local bufnr = implementer._review_partner
@@ -173,6 +181,7 @@ function review.start(implementer)
         review.info(loop, 'started %s reviewer', agent)
     end
 
+    -- Stop if either chat submits out of turn
     function loop.callbacks.on_submitted(chat)
         if chat ~= loop.waiting then
             review.finish(loop, 'stopped, another request was submitted')
@@ -180,14 +189,14 @@ function review.start(implementer)
             local action = chat == loop.reviewer and 'reviewing' or 'checking feedback'
             review.info(
                 loop,
-                '%s %s (%d/%d)',
-                state.format_model_label(chat.adapter),
-                action,
+                'Round %d: %s %s',
                 loop.count,
-                review.max_reviews
+                state.format_model_label(chat.adapter),
+                action
             )
         end
     end
+
     function loop.callbacks.on_completed(chat, data)
         if chat ~= loop.waiting then
             return
@@ -202,9 +211,12 @@ function review.start(implementer)
             end
         end)
     end
+
     function loop.callbacks.on_closed()
         review.finish(loop, 'stopped, a chat was closed')
     end
+
+    -- Watch both chats so either one can stop the loop
     for _, chat in ipairs({ implementer, loop.reviewer }) do
         review.running[chat.bufnr] = loop
         for event, callback in pairs(loop.callbacks) do
@@ -212,6 +224,7 @@ function review.start(implementer)
         end
     end
 
+    -- A running turn will trigger on_completed on its own
     if should_submit then
         review.send(loop, implementer)
     elseif not is_busy then
@@ -219,7 +232,6 @@ function review.start(implementer)
     end
 end
 
--- Send the draft, wait for the running turn or go straight to the review
 function M.review.toggle(chat)
     local loop = review.running[chat.bufnr]
     if loop then
