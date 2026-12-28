@@ -8,25 +8,32 @@ local M = {
     review = {},
 }
 
+local verdict_format = 'If the session, latest reply or result is unavailable, stop '
+    .. 'and explain why without a verdict. Otherwise, use the loop verdict even if '
+    .. 'a skill specifies another format. End with `Change ready` or `Not ready` '
+    .. 'alone on the last line.'
+
 local requests = {
-    lookup = 'Round %d. Use `analyze-agent-sessions` to read the latest completed '
-        .. 'assistant reply in session `%s`. If unavailable, stop and report '
-        .. 'the problem without a verdict. ',
+    review = 'Round %d. Use `analyze-agent-sessions` to identify the original request '
+        .. 'and deliverables in session `%s`. Review without making changes. Inspect '
+        .. 'each actual result against the request using the relevant tools and '
+        .. 'skills. For example, check the live Sheet or Slides deck. Use '
+        .. '`review-diff` only for repository changes, including new files. After '
+        .. 'your independent review, check the latest completed assistant reply in '
+        .. 'that session. Separate optional suggestions from material blockers. '
+        .. 'Approve only if no blockers remain. '
+        .. verdict_format,
 
-    review = 'Use `review-diff` to review the uncommitted changes from that '
-        .. 'session, including new files. Do not edit files. Check edge cases, test '
-        .. 'coverage and opportunities to simplify safely. Include worthwhile '
-        .. 'optional fixes, but only material issues should block approval. End with '
-        .. '`Ready to commit` or `Not ready to commit` alone on the last line.',
-
-    implement = 'Use `finish-change` to verify that review, including '
-        .. 'optional suggestions. Fix real issues, simplify where useful and test '
-        .. 'the result. Leave sound code alone. Do not commit. Before the verdict, '
-        .. 'summarize the original change and any fixes across all rounds in one '
-        .. 'or two short sentences. Mention any remaining blockers. End with `Ready to '
-        .. 'commit` alone on the last line only if you changed no files and nothing '
-        .. 'is left to fix. Otherwise end with `Not ready to commit` so the reviewer '
-        .. 'checks again.',
+    -- reviewer_id() matches this opening and the finish-change reference
+    implement = 'Round %d. Use `analyze-agent-sessions` to read the latest completed '
+        .. 'assistant reply in session `%s`. Verify the feedback against the actual '
+        .. 'result. Fix real issues within the original scope and permissions, then '
+        .. 'verify the result using the relevant tools and skills. Use `finish-change` '
+        .. 'only for repository changes. Do not commit. Summarize the original work '
+        .. 'and fixes across all rounds in one or two short sentences. Report any '
+        .. 'blockers. If you changed anything this round or blockers remain, use '
+        .. '`Not ready` so the reviewer checks again. '
+        .. verdict_format,
 }
 
 -- Chat helpers
@@ -44,7 +51,62 @@ local function last_reply(chat)
     return message and message.role == 'llm' and vim.trim(message.content or '') or ''
 end
 
--- Review loop: one agent implements in the current chat and the other reviews its changes
+-- The last feedback request identifies the reviewer even after a restart
+local function reviewer_id(messages)
+    for i = #messages, 1, -1 do
+        local msg = messages[i]
+        if msg.role == 'user' and type(msg.content) == 'string' then
+            local id = msg.content:match(
+                '^Round %d+%. Use `analyze%-agent%-sessions` .-in session `([%w-]+)`'
+                    .. '.-Use `finish%-change`'
+            )
+            if id then
+                return id
+            end
+        end
+    end
+end
+
+local function find_reviewer(Chat, implementer, reviewer)
+    local cwd = implementer.opts.cwd
+    local function matches(chat)
+        return chat.adapter.name == reviewer and chat.opts.cwd == cwd
+    end
+
+    local buf = implementer._review_partner
+    local chat = buf and Chat.buf_get_chat(buf)
+    if chat and chat._review_partner == implementer.bufnr and matches(chat) then
+        return chat
+    end
+
+    local id = reviewer_id(implementer.messages)
+        or reviewer_id(implementer._acp_restored_messages or {})
+    if not id then
+        return
+    end
+    for _, item in pairs(Chat.buf_get_chat()) do
+        local conn = item.chat.acp_connection
+        if conn and conn.session_id == id then
+            return matches(item.chat) and item.chat or nil
+        end
+    end
+
+    local store = require('plugin-config.codecompanion.pickers.acp_sessions.store')
+    for _, entry in ipairs(store.list()) do
+        if entry.session_id == id and entry.adapter == reviewer and entry.cwd == cwd then
+            return nil, entry
+        end
+    end
+end
+
+local function restore_reviewer(chat, entry)
+    local restore = require('plugin-config.codecompanion.pickers.acp_sessions.restore')
+    restore.load(chat, entry)
+    -- CodeCompanion can fall back to a new session when loading fails
+    return chat._acp_session_loaded and chat.acp_connection.session_id == entry.session_id
+end
+
+-- One agent implements in the current chat and the other reviews the result
 local review = {
     min_reviews = 2,
     max_reviews = 4,
@@ -54,30 +116,33 @@ local review = {
 }
 
 function review.notify(message, level, loop)
-    local prefix = 'Review loop'
+    local prefix = 'Review: '
     if loop then
         prefix = string.format(
-            '%s [%s → %s]',
-            prefix,
+            '[%s → %s] ',
             state.get_chat_name(loop.implementer),
             state.get_chat_name(loop.reviewer)
         )
     end
-    vim.notify(prefix .. ': ' .. message, level or vim.log.levels.WARN)
+    vim.notify(prefix .. message, level or vim.log.levels.WARN)
 end
 
 function review.info(loop, format, ...)
     review.notify(string.format(format, ...), vim.log.levels.INFO, loop)
 end
 
-function review.finish(loop, message, level)
+function review.finish(loop, reason)
     for _, chat in ipairs({ loop.implementer, loop.reviewer }) do
         review.running[chat.bufnr] = nil
         for event, callback in pairs(loop.callbacks) do
             chat:remove_callback(event, callback)
         end
     end
-    review.notify(message, level, loop)
+    if reason then
+        review.notify(reason, nil, loop)
+    else
+        vim.api.nvim_echo({ { 'Change ready', 'DiagnosticOk' } }, true)
+    end
 end
 
 function review.send(loop, chat, content)
@@ -94,8 +159,8 @@ function review.send(loop, chat, content)
                 'stopped, missing session ID for ' .. state.get_chat_name(source)
             )
         end
-        local lookup = string.format(requests.lookup, loop.count, conn.session_id)
-        helpers.chat.submit_user_message(chat, lookup .. content)
+        local message = string.format(content, loop.count, conn.session_id)
+        helpers.chat.submit_user_message(chat, message)
     else
         chat:submit()
     end
@@ -113,16 +178,15 @@ end
 function review.advance(loop, chat)
     local reply = last_reply(chat)
     local verdict = reply:match('[^\n]*$'):lower():gsub('[*`.]', '')
-    local is_ready = verdict == 'ready to commit'
+    local is_ready = verdict == 'change ready'
     -- The initial implementation needs no verdict
-    if loop.count > 0 and not is_ready and verdict ~= 'not ready to commit' then
+    if loop.count > 0 and not is_ready and verdict ~= 'not ready' then
         return review.finish(loop, 'stopped, no clear verdict in the last reply')
     elseif chat == loop.reviewer then
         loop.is_approved = is_ready
         return review.send(loop, loop.implementer, requests.implement)
     elseif loop.count >= review.min_reviews and loop.is_approved and is_ready then
-        local message = string.format('ready to commit after %d rounds', loop.count)
-        return review.finish(loop, message, vim.log.levels.INFO)
+        return review.finish(loop)
     elseif loop.count == review.max_reviews then
         local message = string.format('%d-round limit reached, check replies', loop.count)
         return review.finish(loop, message)
@@ -150,35 +214,25 @@ function review.start(implementer)
         callbacks = {},
     }
 
-    -- Remember the pair across runs without keeping closed chats alive
     local Chat = require('codecompanion.interactions.chat')
-    local bufnr = implementer._review_partner
-    local partner = bufnr and Chat.buf_get_chat(bufnr)
     local agent = state.format_model_label(reviewer)
-    if
-        partner
-        and partner._review_partner == implementer.bufnr
-        and partner.adapter.name == reviewer
-        and partner.opts.cwd == implementer.opts.cwd
-    then
-        loop.reviewer = partner
-        if partner.current_request or has_draft(partner) then
-            return review.notify('reviewer is busy or has a draft', nil, loop)
-        end
-        review.info(loop, 'reusing %s reviewer', agent)
-    else
-        loop.reviewer = Chat.new({
+    local partner, entry = find_reviewer(Chat, implementer, reviewer)
+    local status = partner and 'Reusing' or 'Started'
+    if not partner then
+        partner = Chat.new({
             adapter = adapters.resolve(reviewer),
             buffer_context = implementer.buffer_context,
+            stop_context_insertion = true,
             cwd = implementer.opts.cwd,
             hidden = true,
         })
-        if not loop.reviewer then
+        if not partner then
             return review.notify('could not open the reviewer chat')
         end
-        implementer._review_partner = loop.reviewer.bufnr
-        loop.reviewer._review_partner = implementer.bufnr
-        review.info(loop, 'started %s reviewer', agent)
+    end
+    loop.reviewer = partner
+    if review.running[partner.bufnr] or partner.current_request or has_draft(partner) then
+        return review.notify('reviewer is busy or has a draft', nil, loop)
     end
 
     -- Stop if either chat submits out of turn
@@ -186,13 +240,14 @@ function review.start(implementer)
         if chat ~= loop.waiting then
             review.finish(loop, 'stopped, another request was submitted')
         elseif loop.count > 0 then
-            local action = chat == loop.reviewer and 'reviewing' or 'checking feedback'
+            local reviewing = chat == loop.reviewer
             review.info(
                 loop,
-                'Round %d: %s %s',
+                'Round %d.%d: %s %s',
                 loop.count,
+                reviewing and 1 or 2,
                 state.format_model_label(chat.adapter),
-                action
+                reviewing and 'reviewing' or 'checking feedback'
             )
         end
     end
@@ -204,6 +259,10 @@ function review.start(implementer)
             return review.finish(loop, 'stopped, a turn failed or was cancelled')
         end
         loop.waiting = nil
+        -- ACP processes events during restore. Let startup send the first review
+        if entry then
+            return
+        end
         -- Let CodeCompanion finish this turn before sending the next message
         vim.schedule(function()
             if review.running[chat.bufnr] == loop then
@@ -224,10 +283,28 @@ function review.start(implementer)
         end
     end
 
-    -- A running turn will trigger on_completed on its own
+    if entry then
+        local restored = restore_reviewer(partner, entry)
+        entry = nil
+        if not restored then
+            if review.running[partner.bufnr] == loop then
+                review.finish(loop, 'could not restore the previous reviewer session')
+            end
+            partner:close()
+            return
+        end
+        if review.running[partner.bufnr] ~= loop then
+            return
+        end
+        status = 'Restored'
+    end
+    implementer._review_partner = partner.bufnr
+    partner._review_partner = implementer.bufnr
+    review.info(loop, '%s %s reviewer', status, agent)
+
     if should_submit then
         review.send(loop, implementer)
-    elseif not is_busy then
+    elseif not implementer.current_request then
         review.request_review(loop)
     end
 end
