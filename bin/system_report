@@ -150,7 +150,7 @@ else
     add_result FAIL 'Snapshots' 'Snapper root configuration missing'
 fi
 
-if swapon --show --noheadings --output NAME 2> /dev/null | grep -q '/dev/zram'; then
+if grep -q '/dev/zram' < <(swapon --show --noheadings --output NAME 2> /dev/null); then
     add_result PASS 'Compressed swap' 'zram device active'
 else
     add_result FAIL 'Compressed swap' 'no active zram device'
@@ -553,7 +553,9 @@ collect_evidence() {
     run 'VA-API devices' vainfo
     run 'Hyprland version' hyprctl version
     run 'Hyprland configuration errors' hyprctl configerrors
-    run 'Hyprland monitors' hyprctl monitors all
+    # Hyprland also embeds monitor serials in the description
+    run 'Hyprland monitors' bash -o pipefail -c \
+        "hyprctl -j monitors all | jq 'map(del(.description, .serial))'"
     run 'Quickshell version' qs --version
     run 'PipeWire graph' wpctl status
     run 'Camera discovery (libcamera)' cam -l
@@ -595,7 +597,7 @@ if ! REPORT_USER=$USER REPORT_HOSTNAME=$hostname REPORT_HOME=$HOME perl -pe '
         s/(?<![0-9a-f:])(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}(?![0-9a-f:])/<ipv6>/ig;
         s/(?<![0-9a-f:])[0-9a-f:]*::[0-9a-f:]*(?![0-9a-f:])/<ipv6>/ig;
         s/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/<uuid>/ig;
-        s/^.*(?:serial number|ssid|ip[46]\.address).*$/[redacted line]/i;
+        s/^.*(?:\bserial(?:[ _-]?number\b|\s*[:=])|ssid|ip[46]\.address).*$/[redacted line]/i;
 ' "$report_tmp" > "$redacted_tmp"; then
     die 'could not redact report'
 fi
