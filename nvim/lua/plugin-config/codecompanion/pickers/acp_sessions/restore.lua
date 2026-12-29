@@ -447,6 +447,12 @@ local function load_entry(chat, entry)
     local claude_headers = entry.adapter == 'claude_code' and restored_headers
     local messages, replay_headers = restored_messages(parent_updates, claude_headers)
     chat._acp_restored_messages = messages
+    -- A replay ending in a user message (including Claude's interruption marker)
+    -- leaves the prompt at line 1, so earlier requests look like an unsent draft
+    if messages[#messages] and messages[#messages].role == 'user' then
+        chat:add_buf_message({ role = 'user', content = '' }, { force_role = true })
+        chat.prompt:set_header_line({ messages = messages })
+    end
     restore_header_metadata(
         chat,
         claude_headers and replay_headers or restored_headers,
