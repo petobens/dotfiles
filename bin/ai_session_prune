@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Prune Claude Code and Codex agent session files.
 
-Deletes old sessions and small single-exchange sessions. Pass --all to delete
-every session. Run with -n/--dry-run to preview.
+Deletes sessions older than 60 days and small, complete single exchanges older
+than one hour. Pass --all to delete every session. Use -n/--dry-run to preview.
 """
 
 import argparse
@@ -13,7 +13,6 @@ import time
 from pathlib import Path
 
 AGE_DAYS = 60
-MIN_USER_PROMPTS = 2  # keep sessions with at least this many user prompts
 MAX_SINGLE_EXCHANGE_TEXT_SIZE = 128 * 1024
 MIN_SINGLE_EXCHANGE_AGE = 60 * 60
 
@@ -22,78 +21,203 @@ CODEX_ROOT = Path.home() / ".codex" / "sessions"
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
 
-def session_stats(path: Path, adapter: str) -> tuple[int, int]:
-    """Count human prompts and visible message bytes, excluding session metadata."""
-    prompts = text_size = 0
+# Only skip known non-conversation records. A new format might contain prompts.
+CLAUDE_METADATA = {
+    "agent-name",
+    "ai-title",
+    "api-request",
+    "api-request-blob",
+    "api-request-route",
+    "api-request-shape",
+    "atis-latch",
+    "bridge-session",
+    "call-started",
+    "cost-state",
+    "custom-title",
+    "file-history-snapshot",
+    "isolation-latch",
+    "last-prompt",
+    "mode",
+    "permission-mode",
+    "queue-operation",
+    "session-owner",
+    "system",
+    "tools-used",
+}
+# Claude also delivers mid-turn prompts as queued_command attachments
+CLAUDE_CONTEXT_ATTACHMENTS = {
+    "agent_listing_delta",
+    "auto_mode",
+    "auto_mode_rules",
+    "command_permissions",
+    "compact_file_reference",
+    "credential_org",
+    "critical_system_reminder",
+    "date",
+    "deferred_tools_delta",
+    "deferred_tools_record",
+    "environment",
+    "goal_status",
+    "instructions",
+    "invoked_skills",
+    "mcp_instructions_delta",
+    "model",
+    "nested_memory",
+    "prompt_snapshot",
+    "remote_session_change",
+    "sandbox_instructions",
+    "session_context",
+    "silent_turn_reminder",
+    "skill_listing",
+    "thinking_drop",
+}
+CODEX_METADATA = {
+    "compacted",
+    "inter_agent_communication_metadata",
+    "session_meta",
+    "token_usage_record",
+    "turn_context",
+    "world_state",
+}
+CODEX_EVENTS = {
+    "item_completed",
+    "raw_response_completed",
+    "task_complete",
+    "thread_settings_applied",
+    "token_count",
+}
+CODEX_OTHER_ITEMS = {
+    "additional_tools",
+    "agent_message",
+    "compaction",
+    "configuration_update",
+    "custom_tool_call",
+    "custom_tool_call_output",
+    "function_call",
+    "function_call_output",
+    "reasoning",
+}
+CODEX_CONTEXT = {
+    "agents_md.instructions",
+    "environments.environment_context",
+    "generic.turn_aborted",
+}
+
+
+def session_message(record: dict, adapter: str) -> tuple[str, str] | None:
+    """Classify prompts, work in progress and final replies. Reject unknown formats."""
+    kind = record["type"]
+    if adapter == "claude":
+        if kind in CLAUDE_METADATA:
+            return None
+        if kind == "attachment":
+            if record["attachment"]["type"] in CLAUDE_CONTEXT_ATTACHMENTS:
+                return None
+            raise ValueError
+        role = kind
+        message = record["message"]
+        if role not in {"user", "assistant"} or message.get("role", role) != role:
+            raise ValueError
+        skip = record.get("isMeta", False)
+        if not isinstance(skip, bool):
+            raise ValueError
+        final = message.get("stop_reason") in {"end_turn", "stop_sequence"}
+        text_type = "text"
+    else:
+        if kind in CODEX_METADATA:
+            return None
+        message = record["payload"]
+        if kind == "event_msg":
+            if message["type"] in {"task_started", "turn_aborted"}:
+                return "progress", ""
+            if message["type"] in CODEX_EVENTS:
+                return None
+            raise ValueError
+        if kind != "response_item":
+            raise ValueError
+        if message["type"] in CODEX_OTHER_ITEMS:
+            return "progress", ""
+        if message["type"] != "message":
+            raise ValueError
+        role = message["role"]
+        final = message.get("phase") == "final_answer"
+        if role not in {"user", "assistant", "developer", "system"}:
+            raise ValueError
+        skip = role in {"developer", "system"}
+        text_type = "output_text" if role == "assistant" else "input_text"
+        if role == "user":
+            metadata = message.get("internal_chat_message_metadata_passthrough", {})
+            kinds = metadata.get("content_item_kinds", [])
+            if not isinstance(kinds, list):
+                raise ValueError
+            if kinds:
+                if len(kinds) != len(message["content"]):
+                    raise ValueError
+                skip = all(k in CODEX_CONTEXT for k in kinds)
+                if not skip and any(k != "user.text" for k in kinds):
+                    raise ValueError
+
+    content = message["content"]
+    if adapter == "claude" and isinstance(content, str):
+        text = content
+    elif isinstance(content, list) and content:
+        parts = []
+        ignored = {"tool_result"} if role == "user" else {"thinking", "tool_use"}
+        for part in content:
+            if adapter == "claude" and part["type"] in ignored:
+                continue
+            if part["type"] != text_type or not isinstance(part["text"], str):
+                raise ValueError
+            parts.append(part["text"])
+        if not parts:
+            return "progress", ""
+        text = "".join(parts)
+    else:
+        raise ValueError
+    if not text.strip():
+        raise ValueError
+    if skip:
+        return None
+    if (
+        adapter == "claude"
+        and role == "user"
+        and text.lstrip().startswith(
+            ("<command-name>", "<local-command-stdout>", "<local-command-stderr>")
+        )
+    ):
+        return None
+    if role == "assistant" and not final:
+        return "progress", text
+    return role, text
+
+
+def small_single_exchange(path: Path, adapter: str) -> bool:
+    """Only prune a complete exchange when the whole file can be classified."""
+    prompted = replied = False
+    text_size = 0
     try:
-        with path.open(errors="ignore") as fh:
+        with path.open(encoding="utf-8") as fh:
             for line in fh:
-                try:
-                    d = json.loads(line)
-                except json.JSONDecodeError:
+                message = session_message(json.loads(line), adapter)
+                if message is None:
                     continue
-
-                if adapter == "claude":
-                    if d.get("isMeta"):
-                        continue
-                    role = d.get("type")
-                    content = d.get("message", {}).get("content", "")
-                    if isinstance(content, list):
-                        content = "".join(
-                            part.get("text", "")
-                            for part in content
-                            if isinstance(part, dict) and part.get("type") == "text"
-                        )
-                else:
-                    payload = d.get("payload", {})
-                    if (
-                        d.get("type") != "response_item"
-                        or payload.get("type") != "message"
-                    ):
-                        continue
-                    role = payload.get("role")
-                    kinds = payload.get(
-                        "internal_chat_message_metadata_passthrough", {}
-                    ).get("content_item_kinds", [])
-                    if (
-                        role == "user"
-                        and kinds
-                        and not any(kind.startswith("user.") for kind in kinds)
-                    ):
-                        role = None
-                    content = "".join(
-                        part.get("text", "")
-                        for part in payload.get("content", [])
-                        if isinstance(part, dict)
-                        and part.get("type") in {"input_text", "output_text"}
-                    )
-
-                if (
-                    role not in {"user", "assistant"}
-                    or not isinstance(content, str)
-                    or not content
-                ):
-                    continue
-                if (
-                    adapter == "claude"
-                    and role == "user"
-                    and content.lstrip().startswith(
-                        (
-                            "<command-name>",
-                            "<local-command-stdout>",
-                            "<local-command-stderr>",
-                        )
-                    )
-                ):
-                    continue
+                role, text = message
                 if role == "user":
-                    prompts += 1
-                text_size += len(content.encode())
-                if prompts >= MIN_USER_PROMPTS:
-                    return prompts, text_size
-    except OSError:
-        pass
-    return prompts, text_size
+                    if prompted:
+                        return False
+                    prompted = True
+                elif role == "progress":
+                    replied = False
+                elif not prompted or replied:
+                    return False
+                else:
+                    replied = True
+                text_size += len(text.encode())
+                if text_size >= MAX_SINGLE_EXCHANGE_TEXT_SIZE:
+                    return False
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        return False
+    return replied
 
 
 def remove_session_dirs(root: Path, dry_run: bool) -> int:
@@ -147,12 +271,19 @@ def prune(
         except OSError:
             continue
         is_old = stat.st_mtime < cutoff
-        is_small_single_exchange = False
-        if not is_old and stat.st_mtime < single_exchange_cutoff:
-            prompts, text_size = session_stats(f, name)
-            is_small_single_exchange = (
-                prompts < MIN_USER_PROMPTS and text_size < MAX_SINGLE_EXCHANGE_TEXT_SIZE
-            )
+        is_small_single_exchange = (
+            not is_old
+            and stat.st_mtime < single_exchange_cutoff
+            and small_single_exchange(f, name)
+        )
+        if is_small_single_exchange:
+            # A session may have resumed while we were reading it
+            try:
+                current = f.stat()
+            except OSError:
+                continue
+            if current.st_ino != stat.st_ino or current.st_mtime_ns != stat.st_mtime_ns:
+                is_small_single_exchange = False
         if is_old or is_small_single_exchange:
             if is_old:
                 old += 1
