@@ -1,2 +1,2 @@
 skip_file = "~*|.~*|*.tmp|*.swp|4913|*.w18|*.aex|*.pyg|*.synctex(busy)|*.crdownload|*.partial"
-skip_dir = "/.mypy_cache|/.pytest_cache|/.git"
+skip_dir = ".mypy_cache|.pytest_cache|__pycache__|.git"
