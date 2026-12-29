@@ -30,7 +30,9 @@ c = get_config()  # noqa: F821  # ty: ignore[unresolved-reference]
 
 # Options
 c.TerminalInteractiveShell.true_color = True
-c.TerminalInteractiveShell.editing_mode = "vi"
+# IPython writes a cursor reset on exit in vi mode, even to redirected output
+if sys.stdout.isatty():
+    c.TerminalInteractiveShell.editing_mode = "vi"
 c.TerminalInteractiveShell.confirm_exit = False
 c.TerminalIPythonApp.display_banner = False
 
@@ -238,6 +240,8 @@ def load_extension_silently(extension):
     from IPython import get_ipython
 
     ip = get_ipython()
+    if getattr(ip, "pt_app", None) is None:
+        return
     try:
         ip.extension_manager.load_extension(extension)
     except ImportError:
