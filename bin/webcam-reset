@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# PipeWire assigns new IDs when devices reconnect
+camera=$(pw-dump | jq -r '
+    .[] | select(.info.state == "running"
+        and .info.props["media.class"] == "Video/Source"
+        and .info.props["api.libcamera.location"] == "front")
+    | .id
+')
+if [[ ! $camera =~ ^[0-9]+$ ]]; then
+    echo 'Expected one active front camera. Turn video on and try again.' >&2
+    exit 1
+fi
+
+pw-cli send-command "$camera" Suspend '{}' > /dev/null
+sleep 1
+pw-cli send-command "$camera" Start '{}' > /dev/null
