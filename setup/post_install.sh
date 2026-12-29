@@ -60,11 +60,12 @@ sudo systemctl kill --kill-whom=main --signal=HUP systemd-logind.service
 
 section 'Configuring emergency battery shutdown'
 # Use shutdown because zram cannot preserve a hibernation image
-sudo sed -i \
-    -e 's/^UsePercentageForPolicy=.*/UsePercentageForPolicy=true/' \
-    -e 's/^PercentageAction=.*/PercentageAction=2.0/' \
-    -e 's/^CriticalPowerAction=.*/CriticalPowerAction=PowerOff/' \
-    /etc/UPower/UPower.conf
+sudo install -Dm644 /dev/stdin /etc/UPower/UPower.conf.d/90-battery.conf << 'EOF'
+[UPower]
+UsePercentageForPolicy=true
+PercentageAction=2.0
+CriticalPowerAction=PowerOff
+EOF
 sudo systemctl restart upower.service
 
 section 'Configuring compressed swap'

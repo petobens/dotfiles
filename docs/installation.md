@@ -325,11 +325,11 @@ warning, then requests an orderly shutdown if the battery is still
 discharging at that level. Connecting the charger during the warning cancels
 shutdown. Unsaved work can still be lost.
 
-The post-install step also sets UPower to `CriticalPowerAction=PowerOff` with
-`UsePercentageForPolicy=true` and `PercentageAction=2.0` as a system-wide
-fallback. These checks only run while the laptop is awake. Ordinary idle or
-lid-triggered sleep still consumes battery and cannot guarantee a shutdown
-before the remaining charge runs out.
+The post-install step writes `/etc/UPower/UPower.conf.d/90-battery.conf`
+to configure a system-wide fallback. UPower requests shutdown at 2% with
+`UsePercentageForPolicy=true`, `PercentageAction=2.0` and
+`CriticalPowerAction=PowerOff`. Both checks only run while the laptop is awake.
+The battery can still run out during sleep.
 
 Assuming EFI is `p1` and root is `p2`:
 
