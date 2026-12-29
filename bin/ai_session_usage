@@ -7,10 +7,11 @@ claude_usage() {
     local tok
     tok=$(jq -r '.claudeAiOauth.accessToken // empty' "$cred" 2> /dev/null)
     [ -n "$tok" ] || return 1
-    curl -sS --max-time 5 https://api.anthropic.com/api/oauth/usage \
-        -H "authorization: Bearer $tok" \
-        -H "anthropic-version: 2023-06-01" \
-        -H "anthropic-beta: oauth-2025-04-20"
+    # Read private headers from stdin so they stay out of the process list
+    printf 'authorization: Bearer %s\n' "$tok" |
+        curl -sS --max-time 5 https://api.anthropic.com/api/oauth/usage -H @- \
+            -H "anthropic-version: 2023-06-01" \
+            -H "anthropic-beta: oauth-2025-04-20"
 }
 
 print_claude_usage() {
@@ -57,11 +58,10 @@ codex_usage() {
     tok=$(jq -r '.tokens.access_token // empty' "$auth" 2> /dev/null)
     acc=$(jq -r '.tokens.account_id // empty' "$auth" 2> /dev/null)
     [ -n "$tok" ] || return 1
-    curl -sS --max-time 5 https://chatgpt.com/backend-api/codex/usage \
-        -H "authorization: Bearer $tok" \
-        -H "chatgpt-account-id: $acc" \
-        -H "originator: codex_cli_rs" \
-        -H "user-agent: codex_cli_rs"
+    printf 'authorization: Bearer %s\nchatgpt-account-id: %s\n' "$tok" "$acc" |
+        curl -sS --max-time 5 https://chatgpt.com/backend-api/codex/usage -H @- \
+            -H "originator: codex_cli_rs" \
+            -H "user-agent: codex_cli_rs"
 }
 
 print_codex_usage() {
