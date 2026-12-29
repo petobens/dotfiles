@@ -204,7 +204,7 @@ timeout 30 gh auth status --active --hostname github.com > /dev/null 2>&1 ||
 timeout 30 gws drive files list --params '{"pageSize":1,"fields":"files(id)"}' > /dev/null 2>&1 ||
     printf '\033[93mWarning: Workspace check failed. Run gws auth login.\033[0m\n'
 if [[ -s $gwscli_client ]]; then
-    timeout 30 gwscli drive list_recent_files --pageSize 1 --excludeContentSnippets > /dev/null 2>&1 ||
+    timeout 30 gwscli drive search_files --query "owner = 'me'" --pageSize 1 --excludeContentSnippets > /dev/null 2>&1 ||
         printf 'gwscli Drive check failed. To sign in, run: %s\n' \
             'gwscli auth login drive docs sheets slides gmail calendar --bundle=readonly'
 fi
