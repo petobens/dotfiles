@@ -93,7 +93,7 @@ symlink "$repo/config/linters/yamllint.yaml" "$HOME/.config/yamllint/config"
 section 'Python tooling'
 symlink "$repo/config/python/ipython_config.py" "$HOME/.ipython/profile_default/ipython_config.py"
 symlink "$repo/config/python/ipython_startup.py" "$HOME/.ipython/profile_default/startup/ipython_startup.py"
-symlink "$repo/config/python/jupyterlab/jupyterlab_code_formatter" "$HOME/.jupyter/lab/user-settings/jupyterlab_code_formatter"
+symlink "$repo/config/python/jupyterlab/jupyter-ruff/plugin.jupyterlab-settings" "$HOME/.jupyter/lab/user-settings/jupyter-ruff/plugin.jupyterlab-settings"
 symlink "$repo/config/python/jupyterlab/@jupyterlab/apputils-extension/themes.jupyterlab-settings" "$HOME/.jupyter/lab/user-settings/@jupyterlab/apputils-extension/themes.jupyterlab-settings"
 symlink "$repo/config/python/marimo" "$HOME/.config/marimo"
 symlink "$repo/config/python/matplotlib" "$HOME/.config/matplotlib"
