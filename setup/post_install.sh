@@ -35,12 +35,13 @@ EOF
 section 'Configuring CPU power management'
 # TLP otherwise selects the performance profile on AC, which keeps the fans loud
 sudo install -Dm644 /dev/stdin /etc/tlp.d/10-performance.conf << 'EOF'
-PLATFORM_PROFILE_ON_AC=balanced
-CPU_HWP_DYN_BOOST_ON_AC=1
-CPU_HWP_DYN_BOOST_ON_BAT=0
+PLATFORM_PROFILE_ON_PRF=balanced
+CPU_HWP_DYN_BOOST_ON_PRF=1
+CPU_HWP_DYN_BOOST_ON_BAL=0
 CPU_HWP_DYN_BOOST_ON_SAV=0
-INTEL_GPU_POWER_PROFILE_ON_BAT=base
-WIFI_PWR_ON_BAT=off
+# TLP applies this only to xe GPUs that expose power_profile
+INTEL_GPU_POWER_PROFILE_ON_BAL=base
+WIFI_PWR_ON_BAL=off
 EOF
 # TLP does not need /boot; avoid triggering its automount during shutdown
 sudo install -Dm644 /dev/stdin /etc/systemd/system/tlp.service.d/boot.conf << 'EOF'
