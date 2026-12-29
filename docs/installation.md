@@ -1134,12 +1134,13 @@ Test these mappings:
 - `Super+Ctrl+Arrow`: move the focused window in each direction.
 - `Super+Shift+Arrow`: move the current workspace in each direction.
 
-Closing the lid disables `eDP-1` and uses external displays; opening it
-restores the previous monitor mode. With the lid closed, the laptop suspends
-without an external display and stays running with one connected.
+With external displays connected, closing the lid disables `eDP-1` and
+opening it restores the previous monitor mode. On AC, the laptop stays awake
+when the lid closes, even if the dock stops reporting its displays. On battery,
+closing the lid suspends an undocked laptop with no external display.
 
-Hypridle locks after 10 minutes, blanks displays after 15, and suspends after
-30 on battery. While plugged in, it locks and blanks but does not suspend.
+Hypridle locks after 10 minutes, blanks displays after 20, and suspends after
+30 minutes only when AC is disconnected and the battery is discharging.
 
 ### Test on physical hardware
 
@@ -1166,8 +1167,8 @@ the VM. Skip checks for devices your machine does not have:
   3%, it requests an orderly shutdown after five seconds unless charging has
   started. UPower provides a shutdown fallback at 2%. Save all work before
   testing the shutdown threshold.
-- Test closing and opening the lid while undocked and while connected to the
-  dock. The undocked laptop should suspend; while docked, the external displays
+- Close the lid while undocked with no external display. The laptop should
+  suspend on battery and stay awake on AC. While docked, the external displays
   should remain active and reopening the lid should restore the selected layout.
 - Confirm that the Thunderbolt dock is authorized automatically. `boltd` is
   D-Bus activated, so it should start on its own when the dock is connected:
@@ -1181,7 +1182,7 @@ the VM. Skip checks for devices your machine does not have:
 
 - Verify idle suspension on battery with no call window focused and no
   fullscreen MPV window. Unplug the charger, leave the session untouched, and
-  confirm that it locks after 10 minutes, blanks after 15, and suspends after
+  confirm that it locks after 10 minutes, blanks after 20, and suspends after
   30 minutes.
   Repeat while plugged in and confirm that it locks and blanks but does not
   suspend. On battery, also leave a Meet, Teams, or Zoom window focused past
