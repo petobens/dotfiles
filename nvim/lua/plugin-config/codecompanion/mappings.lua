@@ -274,6 +274,11 @@ local function setup_codecompanion_filetype_mappings(e)
         loops.review.toggle(codecompanion.buf_get_chat(bufnr))
     end, { buf = bufnr, desc = 'Toggle agent review loop' })
 
+    vim.keymap.set({ 'n', 'i' }, '<A-r>', function()
+        vim.cmd.stopinsert()
+        loops.review.opinion(codecompanion.buf_get_chat(bufnr))
+    end, { buf = bufnr, desc = 'Ask the other agent to review the current chat' })
+
     vim.keymap.set('n', '<Leader>ys', yank_session_id, {
         buf = bufnr,
         desc = '[Y]ank [s]ession ID to clipboard',

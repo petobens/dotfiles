@@ -13,6 +13,14 @@ local verdict_format = 'If the session, latest reply or result is unavailable, s
     .. 'format and end with `Change ready` or `Not ready` alone on the last line.'
 
 local requests = {
+    opinion = 'Give a brief independent second opinion. Use `analyze-agent-sessions` '
+        .. 'to identify the latest substantive request and result in session `%s`. '
+        .. 'If the result is another opinion, trace it back through earlier turns '
+        .. 'and linked sessions to the original task and any later corrections. '
+        .. 'Check the latest feedback against the actual work. Verify the evidence '
+        .. 'directly. Do not make changes. Explain where you agree or disagree, '
+        .. 'what might be missing and what you recommend.',
+
     review = 'Round %d. You are the reviewer in an iterative review loop. '
         .. 'Use `analyze-agent-sessions` to identify the current task, '
         .. 'its requirements, subsequent corrections and deliverables in session '
@@ -140,7 +148,7 @@ function review.finish(loop, reason)
     end
     if reason then
         review.notify(reason, nil, loop)
-    else
+    elseif not loop.opinion then
         vim.api.nvim_echo({ { 'Change ready', 'DiagnosticOk' } }, true)
     end
 end
@@ -159,7 +167,8 @@ function review.send(loop, chat, content)
                 'stopped, missing session ID for ' .. state.get_chat_name(source)
             )
         end
-        local message = string.format(content, loop.count, conn.session_id)
+        local message = loop.opinion and content:format(conn.session_id)
+            or content:format(loop.count, conn.session_id)
         helpers.chat.submit_user_message(chat, message)
     else
         chat:submit()
@@ -179,6 +188,8 @@ function review.advance(loop, chat)
     local reply = last_reply(chat)
     if reply == '' then
         return review.finish(loop, 'stopped, the turn ended without a reply')
+    elseif loop.opinion then
+        return review.finish(loop)
     elseif loop.count == 0 then
         return review.request_review(loop)
     end
@@ -199,7 +210,7 @@ function review.advance(loop, chat)
     review.request_review(loop)
 end
 
-function review.start(implementer)
+function review.start(implementer, opinion)
     local reviewer = review.reviewers[implementer.adapter.name]
     if not reviewer then
         return review.notify('needs a Codex or Claude chat')
@@ -208,11 +219,14 @@ function review.start(implementer)
     -- Start from a running turn, a draft or a completed reply
     local is_busy = implementer.current_request ~= nil
     local should_submit = not is_busy and has_draft(implementer)
-    if not is_busy and not should_submit and last_reply(implementer) == '' then
-        return review.notify('write a request or open a chat with completed work')
+    if opinion and (is_busy or should_submit) then
+        return review.notify('finish the turn or draft before asking for an opinion')
+    elseif not is_busy and not should_submit and last_reply(implementer) == '' then
+        return review.notify('no completed reply to review')
     end
 
     local loop = {
+        opinion = opinion,
         implementer = implementer,
         waiting = implementer,
         count = 0,
@@ -307,11 +321,21 @@ function review.start(implementer)
     partner._review_partner = implementer.bufnr
     review.info(loop, '%s %s reviewer', status, agent)
 
-    if should_submit then
+    if opinion then
+        Chat.open({ ui = partner.ui })
+        review.send(loop, partner, requests.opinion)
+    elseif should_submit then
         review.send(loop, implementer)
     elseif not implementer.current_request then
         review.advance(loop, implementer)
     end
+end
+
+function M.review.opinion(chat)
+    if review.running[chat.bufnr] then
+        return review.notify('a review is already running')
+    end
+    review.start(chat, true)
 end
 
 function M.review.toggle(chat)
