@@ -283,13 +283,23 @@ set_ft_option({ 'vim' }, 'setlocal foldmethod=marker formatoptions-=ro')
 ---- Python
 _G.PyVenv = { active_venv = {} } -- if set inside ftplugin file it will be reset
 vim.api.nvim_create_autocmd('BufEnter', {
-    desc = 'Auto-activate Python virtualenv on entering Python buffer',
+    desc = 'Switch Python environments when entering a file',
     group = vim.api.nvim_create_augroup('auto_venv', { clear = true }),
-    pattern = { '*.py' },
-    callback = function()
-        local fname = vim.api.nvim_buf_get_name(0)
-        if not fname:find('/.git/', 1, true) and not vim.startswith(fname, 'copilot') then
+    callback = function(args)
+        -- ToggleTerm enters an unlisted buffer before spawning the project shell
+        if vim.bo.buftype ~= '' or not vim.bo.buflisted then
+            return
+        end
+        local fname = vim.api.nvim_buf_get_name(args.buf)
+        if
+            vim.bo.filetype == 'python'
+            and vim.endswith(fname, '.py')
+            and not fname:find('/.git/', 1, true)
+            and not vim.startswith(fname, 'copilot')
+        then
             _G.PyVenv.activate()
+        elseif _G.PyVenv.active_venv.path then
+            _G.PyVenv.deactivate()
         end
     end,
 })

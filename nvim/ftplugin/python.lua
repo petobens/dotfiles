@@ -84,21 +84,25 @@ local function run_overseer(task_name)
     end
 end
 
+-- Resolve before Fish startup puts user tools ahead of the active environment
+local function terminal_command(name)
+    local path = vim.fn.exepath(name)
+    return path ~= '' and vim.fn.shellescape(path) or name
+end
+
 local function run_toggleterm(post_mortem_mode)
     post_mortem_mode = post_mortem_mode or false
     vim.cmd.update({ mods = { silent = true, noautocmd = true } })
 
-    local cmd = 'python'
+    local cmd = terminal_command('python')
     if post_mortem_mode then
         cmd = cmd .. ' -m pdb -cc'
     end
     -- If we have an ipython terminal open, use %run instead
     local ttt = require('toggleterm.terminal')
     local term_info = ttt.get(1)
-    if term_info ~= nil and term_info.cmd ~= nil then
-        if term_info.cmd == 'ipython' then
-            cmd = '%run'
-        end
+    if term_info and term_info.is_ipython then
+        cmd = '%run'
     end
 
     toggleterm.exec(cmd .. ' ' .. vim.fn.shellescape(vim.api.nvim_buf_get_name(0)))
@@ -113,15 +117,16 @@ local function run_ipython(mode)
 
     if not is_open then
         local ipython = ttt.Terminal:new({
-            cmd = 'ipython',
+            cmd = terminal_command('ipython'),
             hidden = false,
         })
+        ipython.is_ipython = true
         ipython:toggle()
         vim.cmd.wincmd('p')
         vim.cmd.stopinsert()
-    elseif term_info and term_info.cmd ~= 'ipython' then
-        vim.cmd.TermExec('cmd="ipython"')
-        term_info.cmd = 'ipython'
+    elseif term_info and not term_info.is_ipython then
+        toggleterm.exec(terminal_command('ipython'))
+        term_info.is_ipython = true
     end
 
     if mode == 'open' then
@@ -242,19 +247,10 @@ end
 -- Virtual Envs
 -- These control commands run from Neovim; ty selects its environment per project
 function _G.PyVenv.activate()
-    local bufnr = vim.api.nvim_get_current_buf()
-    local project_root = _project_root()
-    local venv_path = vim.fs.joinpath(project_root, '.venv')
-    if venv_path == _G.PyVenv.active_venv.path then
-        _G.PyVenv.active_venv.bufnr = bufnr
-        vim.b.pyvenv = venv_path
-        return
-    end
-    if _G.PyVenv.active_venv.path then
-        _G.PyVenv.deactivate()
-    end
-
-    local stat = vim.uv.fs_stat(venv_path)
+    _G.PyVenv.deactivate()
+    local project_root = require('python').root()
+    local venv_path = project_root and vim.fs.joinpath(project_root, '.venv')
+    local stat = venv_path and vim.uv.fs_stat(venv_path)
     if not stat or stat.type ~= 'directory' then
         vim.b.pyvenv = 'none'
         return
@@ -266,7 +262,8 @@ function _G.PyVenv.activate()
     local version = config:match('\nversion_info%s*=%s*(%d+%.%d+%.%d+)')
         or config:match('\nversion%s*=%s*(%d+%.%d+%.%d+)')
     _G.PyVenv.active_venv = {
-        bufnr = bufnr,
+        bufnr = vim.api.nvim_get_current_buf(),
+        previous_venv = vim.env.VIRTUAL_ENV,
         package_manager = 'uv',
         path = venv_path,
         project_root = project_root,
@@ -278,17 +275,16 @@ function _G.PyVenv.activate()
 end
 
 function _G.PyVenv.deactivate()
-    if
-        _G.PyVenv.active_venv.path
-        and string.find(vim.env.PATH, _G.PyVenv.active_venv.path, 1, true)
-    then
-        local venv_path =
-            string.gsub(_G.PyVenv.active_venv.path .. '/bin:', '([^%w])', '%%%1') -- escaped
-        local path = string.gsub(vim.env.PATH, venv_path, '')
-        vim.env.PATH = path
+    local active = _G.PyVenv.active_venv
+    if not active.path then
+        return
     end
-    vim.env.VIRTUAL_ENV = nil
-    vim.b.pyvenv = nil
+    -- Remove only our prefix, even if the shell already activated this venv
+    vim.env.PATH = vim.env.PATH:gsub('^' .. vim.pesc(active.path .. '/bin:'), '')
+    vim.env.VIRTUAL_ENV = active.previous_venv
+    if vim.api.nvim_buf_is_valid(active.bufnr) then
+        vim.b[active.bufnr].pyvenv = nil
+    end
     _G.PyVenv.active_venv = {}
 end
 
