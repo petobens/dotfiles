@@ -50,17 +50,17 @@ vim.api.nvim_create_autocmd('BufWritePre', {
     end,
 })
 vim.api.nvim_create_autocmd('FocusLost', {
-    desc = 'Save all files when Neovim loses focus',
+    desc = 'Save writable files when Neovim loses focus',
     group = vim.api.nvim_create_augroup('focus_lost', { clear = true }),
     callback = function()
-        vim.cmd.wall({ mods = { silent = true } })
-    end,
-})
-vim.api.nvim_create_autocmd('FileChangedRO', {
-    desc = 'Disable readonly warning after file changed outside of Neovim',
-    group = vim.api.nvim_create_augroup('no_ro_warn', { clear = true }),
-    callback = function()
-        vim.opt_local.readonly = false
+        for _, buf in ipairs(vim.fn.getbufinfo({ bufmodified = 1 })) do
+            local bo = vim.bo[buf.bufnr]
+            if buf.name ~= '' and bo.buftype == '' and not bo.readonly then
+                vim.api.nvim_buf_call(buf.bufnr, function()
+                    vim.cmd.update({ mods = { silent = true } })
+                end)
+            end
+        end
     end,
 })
 
