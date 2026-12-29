@@ -64,9 +64,9 @@ prepare_install_media() {
         }
         printf '%s  %s\n' "$checksum" "$iso.part" |
             sha256sum --check --status || {
-            rm -f -- "$iso.part"
-            die 'Downloaded ISO failed checksum verification.'
-        }
+                rm -f -- "$iso.part"
+                die 'Downloaded ISO failed checksum verification.'
+            }
         mv "$iso.part" "$iso"
     fi
     printf 'Verified %s\n' "$iso"
@@ -94,6 +94,16 @@ initialize_state() {
 }
 
 reset_state() {
+    # Check images opened by QEMU outside this launcher
+    local image
+    for image in "$disk" "$firmware_vars"; do
+        if [[ -f $image ]]; then
+            command -v lsof > /dev/null || die 'Install lsof before resetting the VM.'
+            if lsof -t -- "$image" > /dev/null; then
+                die 'VM files are in use. Shut down the VM before resetting.'
+            fi
+        fi
+    done
     section 'Resetting VM'
     rm -f -- "$disk" "$firmware_vars"
 }
@@ -180,6 +190,9 @@ printf '\033[1;32m:: Starting Wayland VM\033[0m\n'
 
 check_host
 mkdir -p "$state_dir"
+# QEMU inherits the directory lock even when it runs in the background
+exec 9< "$state_dir"
+flock -n 9 || die 'VM is already running or being prepared.'
 # Existing disks launch normally; resets and first installs prepare the ISO
 if [[ $action == reset ]]; then
     prepare_install_media

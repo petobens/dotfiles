@@ -10,10 +10,10 @@ run `exit` when finished to return to Fish.
 
 ## Host requirements
 
-On an Arch host, install QEMU and the OVMF firmware:
+On an Arch host, install QEMU, the OVMF firmware and `lsof`:
 
 ```bash
-sudo pacman -S --needed qemu-desktop edk2-ovmf
+sudo pacman -S --needed qemu-desktop edk2-ovmf lsof
 ```
 
 Hardware virtualization is commonly enabled by default. After booting the host,
@@ -101,6 +101,10 @@ VM has no laptop panel. On hardware, those bindings select the laptop-only and
 mirrored layouts respectively.
 
 ## Reset
+
+Shut down the guest before resetting it, including when you used
+`--background`. The launcher refuses to reset a running VM and checks
+whether another process has the disk or firmware state open.
 
 To discard the VM and repeat the complete installation:
 
