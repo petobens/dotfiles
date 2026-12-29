@@ -669,7 +669,7 @@ connected:
 
 ```bash
 nmcli device wifi list
-nmcli device wifi connect "SSID" password "PASSWORD"
+nmcli --ask device wifi connect "SSID"
 ```
 
 Confirm the handoff requirements:

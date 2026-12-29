@@ -11,8 +11,7 @@ fail() {
 
 # Substitute sample command output in VMs without a Wi-Fi radio
 if systemd-detect-virt --vm --quiet &&
-    ! command nmcli --terse --fields TYPE device status 2> /dev/null |
-    grep -qx wifi; then
+    ! grep -qx wifi < <(command nmcli --terse --fields TYPE device status 2> /dev/null); then
     nmcli() {
         case $* in
             'radio wifi') printf 'enabled\n' ;;
@@ -214,26 +213,37 @@ if [[ -z $saved_uuid && -n $security && $security != -- ]]; then
 fi
 password_hint=''
 while true; do
+    password=''
     if $ask_password; then
         password=$(rofi -dmenu -password -p "󰌾 Password for $ssid" \
             -theme "$theme" \
             -theme-str "entry { placeholder: \"$password_hint\"; }") || exit 0
         [[ -n $password ]] || exit 0
-        connect=(device wifi connect "$ssid" ifname "$device" password "$password")
+        connect=(--ask device wifi connect "$ssid" ifname "$device")
     elif [[ -n $saved_uuid ]]; then
         connect=(connection up uuid "$saved_uuid" ifname "$device")
     else
         connect=(device wifi connect "$ssid" ifname "$device")
     fi
 
-    if output=$(LC_ALL=C nmcli --wait 60 "${connect[@]}" 2>&1); then
+    # Keep passwords out of process arguments and discard the interactive prompt
+    if output=$(printf '%s\n' "$password" |
+        LC_ALL=C nmcli --wait 60 "${connect[@]}" 2>&1 > /dev/null); then
         break
     else
         status=$?
     fi
+    # Never pass an echoed password to notify-send
+    if [[ -n $password ]]; then
+        output=${output//"$password"/[redacted]}
+        unset password
+    fi
     [[ -n $security && $security != -- && $security != *802.1X* ]] || fail "$output"
 
-    if [[ $status == 3 ]]; then
+    # A second password prompt hits EOF and nmcli exits 1 without an error
+    if $ask_password && [[ $status == 1 && -z $output ]]; then
+        password_hint='Check password and retry'
+    elif [[ $status == 3 ]]; then
         state=$(LC_ALL=C nmcli --get-values GENERAL.STATE device show "$device")
         # Retry passwords only during preparation, configuration, or authentication
         case $state in
