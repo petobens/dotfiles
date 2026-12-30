@@ -116,7 +116,7 @@ end
 
 -- One agent implements in the current chat and the other reviews the result
 local review = {
-    min_reviews = 2,
+    min_reviews = 1,
     max_reviews = 4,
     reviewers = { codex = 'claude_code', claude_code = 'codex' },
     -- Both chat buffers point to the same loop
