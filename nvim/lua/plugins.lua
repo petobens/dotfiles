@@ -141,7 +141,7 @@ local packages = {
     plugin('lewis6991/gitsigns.nvim', 'gitsigns_config'),
 
     -- LaTeX and Markdown
-    plugin('lervag/vimtex', 'vimtex_config'),
+    plugin('NvimTeX/vimtex', 'vimtex_config'),
     plugin('Thiago4532/mdmath.nvim', {
         build = 'npm install --prefix mdmath-js',
         config = 'mdmath_config',

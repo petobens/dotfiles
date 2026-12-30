@@ -12,7 +12,7 @@ vim.opt_local.formatexpr = ''
 
 -- Compiling
 local LATEX_EFM = ''
-    -- From https://github.com/lervag/vimtex/blob/master/autoload/vimtex/qf/latexlog.vim
+    -- From https://github.com/NvimTeX/vimtex/blob/master/autoload/vimtex/qf/latexlog.vim
     -- Push file to file stack
     .. [[%-P**%f,]]
     .. [[%-P**\"%f\",]]
