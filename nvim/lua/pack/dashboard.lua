@@ -278,6 +278,7 @@ local function render_dashboard(buffer, view)
         end
     else
         local sync_state = state.sync
+        local updates = sync_state.updates
         if sync_state.status == 'running' then
             add_heading('Sync')
             local progress = state.progress or {}
@@ -293,29 +294,29 @@ local function render_dashboard(buffer, view)
             if detail ~= '' then
                 lines[#lines + 1] = '  ' .. detail
             end
-        elseif sync_state.status == 'error' then
-            add_heading('Sync Failed')
-            local message = sync_state.error
-                or progress_text(state.progress or {})
-                or 'Unknown error'
-            for error_line in message:gmatch('[^\n]+') do
-                local line = add('  ' .. error_line)
-                add_highlight(highlights, line, 'ErrorMsg', 2, -1)
-            end
-            lines[#lines + 1] = '  Press R to sync again'
-        elseif #sync_state.updates == 0 then
+        elseif #updates == 0 and not sync_state.error then
             add_heading('Sync')
             lines[#lines + 1] = sync_state.status == 'done'
                     and '  No changes (press R to sync again)'
                 or '  Press S to sync packages'
         else
-            add_heading('Updated', #sync_state.updates)
-            for _, update in ipairs(sync_state.updates) do
-                local suffix = update.kind == 'delete' and ' removed' or ''
-                add_plugin(update.plugin, update, suffix)
-                add_commits(update.plugin, update.commits)
+            if sync_state.error then
+                add_heading(#updates > 0 and 'Sync Errors' or 'Sync Failed')
+                for error_line in sync_state.error:gmatch('[^\n]+') do
+                    local line = add('  ' .. error_line)
+                    add_highlight(highlights, line, 'ErrorMsg', 2, -1)
+                end
+                lines[#lines + 1] = ''
             end
-            lines[#lines + 1] = ''
+            if #updates > 0 then
+                add_heading('Updated', #updates)
+                for _, update in ipairs(updates) do
+                    local suffix = update.kind == 'delete' and ' removed' or ''
+                    add_plugin(update.plugin, update, suffix)
+                    add_commits(update.plugin, update.commits)
+                end
+                lines[#lines + 1] = ''
+            end
             lines[#lines + 1] = '  Press R to sync again'
         end
     end
