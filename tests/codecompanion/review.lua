@@ -37,17 +37,17 @@ local function new_chat(name)
         end,
         load_session = function(conn, id, opts)
             conn.session_id = id
-            for i, text in ipairs({
-                'old request',
-                'partial reply',
-                '[Request interrupted by user]',
-            }) do
+            local function replay(role, message_id, text)
                 opts.on_session_update({
-                    sessionUpdate = i == 2 and 'agent_message_chunk'
-                        or 'user_message_chunk',
+                    sessionUpdate = role .. '_message_chunk',
+                    messageId = message_id,
                     content = { type = 'text', text = text },
                 })
             end
+            replay('user', 'summary', 'compaction summary')
+            replay('user', 'request', 'old request')
+            replay('agent', 'latest', 'partial reply')
+            replay('user', 'stop', '[Request interrupted by user]')
             return true
         end,
     }
@@ -63,13 +63,36 @@ source._acp_restored_messages = {
             .. 'Use `finish-change`',
     },
 }
+
+-- Claude may replay only the suffix of a compacted transcript
+local function saved_reply(id, timestamp)
+    return vim.json.encode({
+        type = 'assistant',
+        timestamp = os.date('!%Y-%m-%dT%H:%M:%SZ', timestamp),
+        message = { id = id, content = 'partial reply' },
+    })
+end
+
+local path = vim.fn.tempname()
+local latest = os.time({ year = 2025, month = 4, day = 12, hour = 10 })
+vim.fn.writefile({
+    saved_reply('first', latest - 86400),
+    '{"type":"user","uuid":"summary","isCompactSummary":true}',
+    saved_reply('latest', latest),
+}, path)
 require('plugin-config.codecompanion.pickers.acp_sessions.restore').load(partner, {
     adapter = 'claude_code',
     session_id = 'previous-review',
-    path = '/dev/null',
+    path = path,
     cwd = vim.uv.cwd(),
 })
+vim.fn.delete(path)
 assert(partner._acp_session_loaded)
+local replay = table.concat(vim.api.nvim_buf_get_lines(partner.bufnr, 0, -1, false), '\n')
+assert(replay:find('partial reply'), 'missing replayed reply')
+assert(not replay:find('compaction summary'), 'summary leaked')
+local date = os.date('%Y-%m-%d %H:%M:%S', latest)
+assert(replay:find(date, 1, true), 'wrong reply date')
 assert(not parser.messages(partner, partner.header_line), 'interruption became a draft')
 assert(source._review_partner == partner.bufnr, 'restore did not reconnect the pair')
 
@@ -162,7 +185,8 @@ finish(partner, 'Change ready')
 assert(not source.current_request, 'late approval restarted the review')
 
 review.opinion(source)
-finish(partner, 'I agree')
+assert(review.progress(source) == 'Source' and review.progress(partner) == 'Opinion')
+finish(partner, 'Change ready')
 assert(
     review.progress(source) == '' and not source.current_request,
     'opinion triggered edits'
