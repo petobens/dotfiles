@@ -70,7 +70,7 @@ local packages = {
     plugin('saghen/blink.lib'),
     plugin('onsails/lspkind.nvim'),
     plugin('L3MON4D3/LuaSnip', 'luasnip_config'),
-    plugin('Saghen/blink.cmp', {
+    plugin('saghen/blink.cmp', {
         build = function()
             require('blink.cmp').build():pwait()
         end,
@@ -118,7 +118,7 @@ local packages = {
 
     -- Utilities
     plugin('jamessan/vim-gnupg'),
-    plugin('HakonHarnes/img-clip.nvim', {
+    plugin('hakonharnes/img-clip.nvim', {
         keys = { '<Leader>pi' },
         config = 'img_clip_config',
     }),
@@ -126,7 +126,7 @@ local packages = {
         keys = { '<Leader>cz' },
         config = 'colorizer_config',
     }),
-    plugin('lambdalisue/suda.vim', { cmd = { 'SudaWrite', 'SudaRead' } }),
+    plugin('lambdalisue/vim-suda', { cmd = { 'SudaWrite', 'SudaRead' } }),
     plugin('nyngwang/NeoZoom.lua', {
         keys = { '<Leader>zw' },
         config = 'neozoom_config',
