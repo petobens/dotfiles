@@ -24,11 +24,14 @@ Arch Linux desktop configuration for Hyprland on Wayland.
 
 ### Testing
 
-- Add or update tests in `tests/` for meaningful behavior changes and bug fixes
-  when practical. For bugs, reproduce the failure and verify the fix.
+- Add or update persistent tests in `tests/` only for recurring workflows,
+  nontrivial behavior or regressions worth guarding against.
+- For bugs, reproduce the failure and verify the fix. Use temporary checks
+  when a permanent test would offer little value.
 - Skip tests for cosmetic changes, simple settings and straightforward mappings.
 - Run the relevant tests from the repository root after changes.
-  - For session pruning, run `uvx pytest tests/test_ai_session_prune.py`.
+  - For session pruning or symlink installation, run `uvx pytest tests`.
+  - For focus-loss autosave, run `nvim --clean -l tests/autosave.lua`.
   - For CodeCompanion review loops, ACP session restoration or the open chat
     picker, run `nvim --clean -l tests/codecompanion.lua`. It uses installed
     plugins and Markdown parsers with simulated agent replies.
