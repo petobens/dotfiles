@@ -57,7 +57,13 @@ vim.api.nvim_create_autocmd('FocusLost', {
             local bo = vim.bo[buf.bufnr]
             if buf.name ~= '' and bo.buftype == '' and not bo.readonly then
                 vim.api.nvim_buf_call(buf.bufnr, function()
-                    vim.cmd.update({ mods = { silent = true } })
+                    local ok, err = pcall(vim.cmd.update, { mods = { silent = true } })
+                    if not ok then
+                        vim.notify(
+                            'Could not save ' .. buf.name .. ': ' .. err,
+                            vim.log.levels.WARN
+                        )
+                    end
                 end)
             end
         end
