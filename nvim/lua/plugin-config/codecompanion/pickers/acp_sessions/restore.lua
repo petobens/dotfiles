@@ -473,6 +473,7 @@ local function load_entry(chat, entry)
         end
     end
     chat._acp_session_loaded = true
+    require('plugin-config.codecompanion.loops').review.restore_pair(chat)
 
     local restored_event = {
         bufnr = chat.bufnr,

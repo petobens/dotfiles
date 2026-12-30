@@ -32,7 +32,7 @@ local requests = {
         .. 'material blockers. Approve only if no blockers remain. '
         .. verdict_format,
 
-    -- reviewer_id() matches this opening and the finish-change reference
+    -- feedback_reviewer_id() matches this opening and the finish-change reference
     implement = 'Round %d. You are the implementer in an iterative review loop. '
         .. 'Use `analyze-agent-sessions` to read the latest completed '
         .. 'assistant reply in session `%s`. Verify the feedback against the actual '
@@ -60,7 +60,7 @@ local function last_reply(chat)
 end
 
 -- The last feedback request identifies the reviewer even after a restart
-local function reviewer_id(messages)
+local function feedback_reviewer_id(messages)
     for i = #messages, 1, -1 do
         local msg = messages[i]
         if msg.role == 'user' and type(msg.content) == 'string' then
@@ -75,6 +75,11 @@ local function reviewer_id(messages)
     end
 end
 
+local function reviewer_id(chat)
+    return feedback_reviewer_id(chat.messages)
+        or feedback_reviewer_id(chat._acp_restored_messages or {})
+end
+
 local function find_reviewer(Chat, implementer, reviewer)
     local cwd = implementer.opts.cwd
     local function matches(chat)
@@ -87,8 +92,7 @@ local function find_reviewer(Chat, implementer, reviewer)
         return chat
     end
 
-    local id = reviewer_id(implementer.messages)
-        or reviewer_id(implementer._acp_restored_messages or {})
+    local id = reviewer_id(implementer)
     if not id then
         return
     end
@@ -122,6 +126,29 @@ local review = {
     -- Both chat buffers point to the same loop
     running = {},
 }
+
+-- Either side of a saved pair can be reopened first
+function M.review.restore_pair(chat)
+    local Chat = require('codecompanion.interactions.chat')
+    local function points_to(source, target)
+        local conn = target.acp_connection
+        return conn and conn.session_id and reviewer_id(source) == conn.session_id
+    end
+
+    for _, item in pairs(Chat.buf_get_chat()) do
+        local other = item.chat
+        if
+            other.adapter.name == review.reviewers[chat.adapter.name]
+            and other.opts.cwd == chat.opts.cwd
+            and not (other._review_partner and Chat.buf_get_chat(other._review_partner))
+            and (points_to(chat, other) or points_to(other, chat))
+        then
+            chat._review_partner = other.bufnr
+            other._review_partner = chat.bufnr
+            return
+        end
+    end
+end
 
 function review.notify(message, level, loop)
     local prefix = 'Review: '
