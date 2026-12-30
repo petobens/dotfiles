@@ -1,0 +1,175 @@
+local Chat = require('codecompanion.interactions.chat')
+local adapters = require('codecompanion.adapters')
+local handler = require('codecompanion.interactions.chat.acp.handler')
+local parser = require('codecompanion.interactions.chat.parser')
+
+local review = require('plugin-config.codecompanion.loops').review
+
+-- Keep CodeCompanion's real replay, prompt parser and callbacks offline
+function Chat:_submit_acp()
+    self.current_request = {}
+end
+
+function handler.ensure_connection()
+    return true
+end
+
+local function new_chat(name)
+    local chat = Chat.new({
+        adapter = adapters.resolve(name),
+        buffer_context = require('codecompanion.utils.context').get(0),
+        cwd = vim.uv.cwd(),
+        hidden = true,
+    })
+    chat.acp_connection = {
+        session_id = 'session-' .. chat.bufnr,
+        get_models = function()
+            return { currentModelId = 'test' }
+        end,
+        get_config_options = function()
+            return {}
+        end,
+        build_name_map = function()
+            return {}
+        end,
+        can_load_session = function()
+            return true
+        end,
+        load_session = function(conn, id, opts)
+            conn.session_id = id
+            for i, text in ipairs({
+                'old request',
+                'partial reply',
+                '[Request interrupted by user]',
+            }) do
+                opts.on_session_update({
+                    sessionUpdate = i == 2 and 'agent_message_chunk'
+                        or 'user_message_chunk',
+                    content = { type = 'text', text = text },
+                })
+            end
+            return true
+        end,
+    }
+    return chat
+end
+
+local source = new_chat('codex')
+local partner = new_chat('claude_code')
+source._acp_restored_messages = {
+    {
+        role = 'user',
+        content = 'Round 1. Use `analyze-agent-sessions` in session `previous-review`. '
+            .. 'Use `finish-change`',
+    },
+}
+require('plugin-config.codecompanion.pickers.acp_sessions.restore').load(partner, {
+    adapter = 'claude_code',
+    session_id = 'previous-review',
+    path = '/dev/null',
+    cwd = vim.uv.cwd(),
+})
+assert(partner._acp_session_loaded)
+assert(not parser.messages(partner, partner.header_line), 'interruption became a draft')
+assert(source._review_partner == partner.bufnr, 'restore did not reconnect the pair')
+
+source._acp_restored_messages = nil
+source.messages = { { role = 'llm', content = 'Implemented' } }
+
+local function finish(chat, text, status)
+    assert(chat.current_request, 'expected a request for ' .. chat.adapter.name)
+    chat.current_request = nil
+    chat:add_message({ role = 'llm', content = text })
+    chat:add_buf_message({ role = 'llm', content = text })
+    chat:ready_for_input()
+    chat:dispatch('on_completed', { status = status or 'success' })
+    -- Wait for the scheduled handoff before checking either chat
+    local drained = false
+    vim.schedule(function()
+        drained = true
+    end)
+    assert(vim.wait(1000, function()
+        return drained
+    end))
+end
+
+review.toggle(source)
+finish(partner, 'Change ready')
+finish(source, 'Change ready')
+assert(review.progress(source) == '', 'two approvals should end round one')
+
+-- Reconnect from the actual feedback prompt in either reopening order
+for _, reopened in ipairs({ partner, source }) do
+    source._review_partner, partner._review_partner = nil, nil
+    review.restore_pair(reopened)
+    assert(source._review_partner == partner.bufnr, 'lost reviewer on reopen')
+    assert(partner._review_partner == source.bufnr, 'lost implementer on reopen')
+end
+
+review.toggle(source)
+finish(partner, 'Not ready')
+finish(source, 'Change ready')
+assert(review.progress(partner) == 'Reviewer 2.1', 'reviewer rejected the result')
+finish(partner, 'Change ready')
+finish(source, 'Not ready')
+assert(review.progress(partner) == 'Reviewer 3.1', 'fixes need another review')
+finish(partner, 'Change ready')
+finish(source, 'Change ready')
+assert(review.progress(source) == '')
+
+review.toggle(source)
+for _ = 1, 4 do
+    finish(partner, 'Not ready')
+    finish(source, 'Not ready')
+end
+assert(review.progress(source) == '', 'loop passed the four-round limit')
+assert(not partner.current_request, 'loop requested a fifth review')
+
+local function expect_stop(reply, status)
+    review.toggle(source)
+    finish(partner, reply, status)
+    assert(
+        review.progress(source) == '' and review.progress(partner) == '',
+        'loop still active'
+    )
+    assert(not source.current_request, 'unexpected follow-up')
+end
+
+expect_stop('')
+expect_stop('unclear')
+expect_stop('Change ready', 'cancelled')
+
+-- A manual submission takes priority even if the reviewer later approves
+review.toggle(source)
+require('plugin-config.codecompanion.helpers').chat.submit_user_message(
+    source,
+    'New task'
+)
+assert(review.progress(source) == '', 'manual submission did not stop the review')
+finish(source, 'Done')
+finish(partner, 'Change ready')
+assert(not source.current_request, 'late approval restarted the review')
+
+review.opinion(source)
+finish(partner, 'I agree')
+assert(
+    review.progress(source) == '' and not source.current_request,
+    'opinion triggered edits'
+)
+
+-- Starting the loop mid-turn must not send an empty result for review
+source.current_request = {}
+review.toggle(source)
+assert(review.progress(source) == 'Implementer')
+finish(source, '')
+assert(not partner.current_request and review.progress(source) == '', 'empty review')
+
+-- Check for reviewer drafts before waiting for the current turn to finish
+source.current_request = {}
+partner:add_buf_message({ role = 'user', content = 'real draft' })
+review.toggle(source)
+assert(
+    review.progress(source) == ''
+        and parser.messages(partner, partner.header_line).content == 'real draft',
+    'review started with an unsent draft'
+)

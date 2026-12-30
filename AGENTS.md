@@ -20,6 +20,7 @@ desktop.
   environment in `setup/vm/`. `setup/symlinks.sh` owns the mapping from repository
   files to home-directory destinations and must be updated when configuration
   files move.
+- `tests/` contains regression tests for scripts and Neovim configuration.
 - `typst/packages/local/` contains reusable local Typst packages and document
   templates.
 
@@ -32,6 +33,17 @@ desktop.
 - Prefer editing existing files over creating new ones.
 - Explain non-trivial code or configuration choices when they affect future
   maintenance.
+
+### Testing
+
+- Add or update tests in `tests/` for meaningful behavior changes and bug fixes
+  when practical. For bugs, reproduce the failure and verify the fix.
+- Skip tests for cosmetic changes, simple settings and straightforward mappings.
+- Run the relevant tests from the repository root after changes.
+  - For session pruning, run `uvx pytest tests/test_ai_session_prune.py`.
+  - For CodeCompanion review loops, ACP session restoration or the open chat
+    picker, run `nvim --clean -l tests/codecompanion.lua`. It uses installed
+    plugins and Markdown parsers with simulated agent replies.
 
 ### Linting and formatting
 
