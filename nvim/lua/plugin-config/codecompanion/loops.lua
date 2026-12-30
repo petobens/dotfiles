@@ -331,6 +331,22 @@ function review.start(implementer, opinion)
     end
 end
 
+function M.review.progress(chat)
+    local loop = review.running[chat.bufnr]
+    if not loop then
+        return ''
+    end
+    if loop.opinion then
+        return chat == loop.reviewer and 'Opinion' or 'Source'
+    end
+    local role = chat == loop.reviewer and 'Reviewer' or 'Implementer'
+    if loop.count == 0 then
+        return role
+    end
+    local step = loop.waiting == loop.reviewer and 1 or 2
+    return string.format('%s %d.%d', role, loop.count, step)
+end
+
 function M.review.opinion(chat)
     if review.running[chat.bufnr] then
         return review.notify('a review is already running')

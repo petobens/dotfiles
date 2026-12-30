@@ -360,13 +360,13 @@ function M.setup()
         desc = 'Clear reviewed CodeCompanion chat notifications',
         callback = function(e)
             local state = get_turn_state(e.buf)
-            if state ~= 'ready' and state ~= 'attention' then
+            if state ~= 'ready' and state ~= 'attention' and state ~= 'stopped' then
                 return
             end
 
             -- Attention stays active until its approval is handled
             vim.api.nvim_echo({ { '' } }, false)
-            if state == 'ready' then
+            if state ~= 'attention' then
                 set_turn_state(e.buf, nil)
                 refresh_all_chat_titles()
             end
@@ -491,6 +491,19 @@ function M.setup()
         end,
     })
 
+    -- ChatDone omits the outcome, and the chat has already reset its status
+    vim.api.nvim_create_autocmd('User', {
+        group = group,
+        pattern = 'CodeCompanionChatCreated',
+        desc = 'Track CodeCompanion request failures',
+        callback = function(e)
+            local chat = codecompanion.buf_get_chat(e.data.bufnr)
+            chat:add_callback('on_completed', function(c, data)
+                c._turn_failed = data.status == 'error'
+            end)
+        end,
+    })
+
     -- Start the turn state and buffer spinner
     vim.api.nvim_create_autocmd('User', {
         group = group,
@@ -502,6 +515,7 @@ function M.setup()
                 return
             end
 
+            vim.b[bufnr].codecompanion_turn_started = vim.uv.now()
             set_turn_state(bufnr, 'running')
             refresh_all_chat_titles()
             start_spinner(bufnr)
@@ -519,7 +533,8 @@ function M.setup()
                 return
             end
 
-            if e.match == 'CodeCompanionChatStopped' then
+            local chat = codecompanion.buf_get_chat(bufnr)
+            if e.match == 'CodeCompanionChatStopped' or (chat and chat._turn_failed) then
                 set_turn_state(bufnr, 'stopped')
             elseif get_turn_state(bufnr) == 'stopped' then
                 -- CodeCompanion can emit Done after Stopped

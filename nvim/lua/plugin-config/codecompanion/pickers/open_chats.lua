@@ -3,6 +3,7 @@ local registry = require('codecompanion.interactions.shared.registry')
 
 local helpers = require('plugin-config.codecompanion.helpers')
 local state_helpers = helpers.state
+local review = require('plugin-config.codecompanion.loops').review
 
 local picker_helpers = require('plugin-config.codecompanion.pickers.helpers')
 local trim_chars = picker_helpers.trim_chars
@@ -13,12 +14,14 @@ local M = {}
 -- Build the telescope `display` function, capturing column widths shared by
 -- all rows so they only get computed once.
 local function make_display(entries)
-    local model_w, title_w, number_w = 0, 0, 0
+    local model_w, title_w, number_w, progress_w = 0, 0, 0, 0
+    local show_elapsed = false
     for _, e in ipairs(entries) do
-        e.display_title = trim_chars(e.title, TITLE_WIDTH)
+        show_elapsed = show_elapsed or e.elapsed ~= ''
         model_w = math.max(model_w, vim.fn.strdisplaywidth(e.model))
         title_w = math.max(title_w, vim.fn.strdisplaywidth(e.display_title))
         number_w = math.max(number_w, vim.fn.strdisplaywidth(e.chat_number))
+        progress_w = math.max(progress_w, vim.fn.strdisplaywidth(e.progress))
     end
 
     return function(picker_entry)
@@ -32,19 +35,21 @@ local function make_display(entries)
         local number = pad_right(e.chat_number, number_w)
         local cwd = e.cwd and vim.fn.fnamemodify(e.cwd, ':~') or ''
         local line = string.format(
-            '%s%s %s  %s  %s  %s  %s',
+            '%s%s %s  %s  %s  %s%s%s  %s',
             active,
             status,
             icon,
             model,
-            title,
             number,
+            show_elapsed and string.format('%6s  ', e.elapsed) or '',
+            progress_w > 0 and pad_right(e.progress, progress_w) .. '  ' or '',
+            title,
             cwd
         )
 
         local status_start = #active
         local status_end = status_start + #status
-        local title_start = status_end + 1 + #icon + 2 + #model + 2
+        local title_start = #line - #cwd - 2 - #title
         local title_end = title_start + #title
 
         return line,
@@ -65,27 +70,70 @@ end
 
 local function make_preview(self, entry)
     local source = entry.value.bufnr
-    if source and vim.api.nvim_buf_is_valid(source) then
-        local buf, win = self.state.bufnr, self.state.winid
-        local lines = vim.api.nvim_buf_get_lines(source, 0, -1, false)
-        vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
-        vim.bo[buf].filetype = 'codecompanion'
-        -- Scroll to the latest messages once telescope shows the buffer
-        vim.schedule(function()
-            if
-                win
-                and vim.api.nvim_win_is_valid(win)
-                and vim.api.nvim_buf_is_valid(buf)
-            then
-                pcall(
-                    vim.api.nvim_win_set_cursor,
-                    win,
-                    { vim.api.nvim_buf_line_count(buf), 0 }
-                )
-            end
-        end)
+    if not vim.api.nvim_buf_is_valid(source) then
+        return
     end
+    local buf, win = self.state.bufnr, self.state.winid
+    local tick = vim.api.nvim_buf_get_changedtick(source)
+    if vim.b[buf].preview_tick == tick then
+        return
+    end
+
+    -- Follow new output only while the reader is at the bottom
+    local view
+    if
+        vim.api.nvim_win_get_buf(win) == buf
+        and vim.api.nvim_win_get_cursor(win)[1] < vim.api.nvim_buf_line_count(buf)
+    then
+        view = vim.api.nvim_win_call(win, vim.fn.winsaveview)
+    end
+    local lines = vim.api.nvim_buf_get_lines(source, 0, -1, false)
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+    if not vim.b[buf].preview_tick then
+        vim.bo[buf].filetype = 'codecompanion'
+    end
+    vim.b[buf].preview_tick = tick
+
+    -- Telescope may have switched previews by the time the buffer is displayed
+    vim.schedule(function()
+        if not vim.api.nvim_win_is_valid(win) or vim.api.nvim_win_get_buf(win) ~= buf then
+            return
+        end
+        if view then
+            vim.api.nvim_win_call(win, function()
+                vim.fn.winrestview(view)
+            end)
+        else
+            vim.api.nvim_win_set_cursor(win, { vim.api.nvim_buf_line_count(buf), 0 })
+        end
+    end)
 end
+
+local function progress(chat)
+    if not chat or not chat._review_partner then
+        return ''
+    end
+    local partner = codecompanion.buf_get_chat(chat._review_partner)
+    if not partner or partner._review_partner ~= chat.bufnr then
+        return ''
+    end
+    local number = state_helpers.get_chat_number(registry.get(partner.bufnr))
+    return vim.trim(review.progress(chat) .. ' ↔' .. number)
+end
+
+local function elapsed(bufnr, status)
+    if status ~= 'running' and status ~= 'attention' then
+        return ''
+    end
+    local start = vim.b[bufnr].codecompanion_turn_started
+    if not start then
+        return ''
+    end
+    local seconds = math.floor((vim.uv.now() - start) / 1000)
+    return string.format('%d:%02d', math.floor(seconds / 60), seconds % 60)
+end
+
+local priority = { attention = 1, stopped = 2 }
 
 local function collect_entries(current_chat)
     local current_bufnr = current_chat and current_chat.bufnr
@@ -94,6 +142,8 @@ local function collect_entries(current_chat)
     for _, entry in ipairs(registry.list()) do
         local chat = codecompanion.buf_get_chat(entry.bufnr)
         local adapter = chat and chat.adapter
+        local status = state_helpers.get_turn_state(entry.bufnr) or 'idle'
+        local title = state_helpers.get_chat_title(chat, entry)
         entries[#entries + 1] = {
             bufnr = entry.bufnr,
             open = entry.open,
@@ -101,13 +151,20 @@ local function collect_entries(current_chat)
             adapter_name = adapter and adapter.name,
             model = state_helpers.get_chat_model_effort_label(chat),
             chat_number = state_helpers.get_chat_number(entry),
-            title = state_helpers.get_chat_title(chat, entry),
+            title = title,
+            display_title = trim_chars(title, TITLE_WIDTH),
             cwd = chat and chat.opts and chat.opts.cwd,
-            status = state_helpers.get_turn_state(entry.bufnr) or 'idle',
+            status = status,
+            elapsed = elapsed(entry.bufnr, status),
+            progress = progress(chat),
         }
     end
 
     table.sort(entries, function(a, b)
+        local pa, pb = priority[a.status] or 3, priority[b.status] or 3
+        if pa ~= pb then
+            return pa < pb
+        end
         if a.active ~= b.active then
             return a.active
         end
@@ -131,30 +188,58 @@ function M.browse(chat)
     local action_state = require('telescope.actions.state')
     local previewers = require('telescope.previewers')
 
-    local display = make_display(entries)
+    -- Telescope's follow strategy tracks the entry table by identity
+    local rows = {}
+    local function finder()
+        local display = make_display(entries)
+        return finders.new_table({
+            results = entries,
+            entry_maker = function(e)
+                local row = rows[e.bufnr] or {}
+                rows[e.bufnr] = row
+                row.value = e
+                row.display = display
+                row.ordinal = table.concat(
+                    { e.model, e.title, e.cwd or '', e.bufnr, e.progress },
+                    ' '
+                )
+                return row
+            end,
+        })
+    end
+
     pickers
         .new({}, {
             prompt_title = 'Open CodeCompanion Chats (<A-r>:rename)',
-            finder = finders.new_table({
-                results = entries,
-                entry_maker = function(e)
-                    return {
-                        value = e,
-                        display = display,
-                        ordinal = table.concat({
-                            e.model or '',
-                            e.title or '',
-                            e.cwd or '',
-                            tostring(e.bufnr),
-                        }, ' '),
-                    }
+            finder = finder(),
+            on_complete = {
+                function(picker)
+                    picker.selection_strategy = 'reset'
                 end,
-            }),
+            },
             previewer = previewers.new_buffer_previewer({
+                get_buffer_by_name = function(_, entry)
+                    return tostring(entry.value.bufnr)
+                end,
                 define_preview = make_preview,
             }),
             sorter = conf.generic_sorter({}),
             attach_mappings = function(prompt_bufnr, map)
+                local function refresh()
+                    if not vim.api.nvim_buf_is_loaded(prompt_bufnr) then
+                        return
+                    end
+                    local picker = action_state.get_current_picker(prompt_bufnr)
+                    local updated = collect_entries(chat)
+                    if not vim.deep_equal(entries, updated) then
+                        entries = updated
+                        picker.selection_strategy = 'follow'
+                        picker:refresh(finder())
+                    end
+                    vim.defer_fn(refresh, 1000)
+                end
+                vim.defer_fn(refresh, 1000)
+
                 actions.select_default:replace(function()
                     local sel = action_state.get_selected_entry()
                     actions.close(prompt_bufnr)
