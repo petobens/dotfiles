@@ -1,38 +1,26 @@
 # Dotfiles
 
-This file provides guidance to coding agents when working in this repository.
-
-This repository contains the Arch Linux Wayland configuration for a Hyprland
-desktop.
+Arch Linux desktop configuration for Hyprland on Wayland.
 
 ## Repository layout
 
 - `bin/` contains personal command-line scripts.
-- `config/` contains application configuration. Home-directory
-  dotfiles live in `config/home/`, Python tooling in `config/python/`, and
-  formatter and linter configuration in `config/linters/`.
-- `docs/` contains the installation, verification, and recovery guide, plus
-  desktop screenshots.
-- `hypr/` contains the Hyprland configuration and desktop helper scripts.
+- `config/` holds application settings, with dotfiles in `config/home/`,
+  Python tools in `config/python/` and lint rules in `config/linters/`.
+- `docs/` covers installation, verification and recovery.
+- `hypr/` contains Hyprland settings and desktop helpers.
 - `nvim/` contains the Neovim configuration.
-- `setup/` contains package lists, installation and recovery scripts, the udev
-  rules that `post_install.sh` installs, and the disposable QEMU test
-  environment in `setup/vm/`. `setup/symlinks.sh` owns the mapping from repository
-  files to home-directory destinations and must be updated when configuration
-  files move.
+- `setup/` contains package lists, installation and recovery scripts, udev
+  rules and the disposable QEMU environment in `setup/vm/`. Update
+  `setup/symlinks.sh` when moving files it links into the home directory.
 - `tests/` contains regression tests for scripts and Neovim configuration.
-- `typst/packages/local/` contains reusable local Typst packages and document
-  templates.
+- `typst/packages/local/` contains local Typst packages and templates.
 
 ## General rules
 
-- Work directly on `master` in this repository. Do not create a task branch
-  unless I explicitly ask for one. Branch requirements from other repositories
-  do not apply here. Leave changes uncommitted; never commit or push.
-- Do exactly what was asked; avoid unrelated changes.
+- Work directly on `master` unless explicitly asked to create a branch.
+- Commit or push only with explicit permission for that change and action.
 - Prefer editing existing files over creating new ones.
-- Explain non-trivial code or configuration choices when they affect future
-  maintenance.
 
 ### Testing
 
@@ -47,55 +35,36 @@ desktop.
 
 ### Linting and formatting
 
-- For persisted user-facing code files, run the relevant formatter and linter
-  using this repository's existing tools and commands. This does not apply to
-  temporary scratch files or scripts created during agent work.
-- For Markdown files, run `rumdl check <file>` and keep lines at 80 characters
-  or fewer. Wrap at natural boundaries while preserving valid Markdown syntax.
-- For Python scripts, use `ruff format <file>` and `ruff check --fix <file>`,
-  and type-check with `ty check`. Add short module or function docstrings when
-  they clarify purpose or usage, but do not add boilerplate docstrings for
-  obvious one-off code.
-  The local `ty.toml` tolerates missing application imports in configuration
-  files; no dotfiles virtual environment is needed. For full dependency checks,
-  use the installed application environment, for example
+- For Python, use `ruff format <file>`, `ruff check --fix <file>` and
+  `ty check`.
+  The local `ty.toml` allows missing application imports in selected configs.
+  No repository virtual environment is needed. To check against installed
+  dependencies, use the application's environment, for example
   `ty check --python ~/.local/share/uv/tools/ipython config/python/ipython*.py`.
-- For Bash scripts, run `shfmt -w -i 4 -ci -sr <file>` and
-  `shellcheck <file>`.
-- For Fish scripts, run `fish_indent -w <file>` and
-  `fish --no-execute <file>`.
+- For Bash, run `shfmt -w -i 4 -ci -sr <file>` and `shellcheck <file>`.
+- For Fish, run `fish_indent -w <file>` and `fish --no-execute <file>`.
 
-#### Lua
-
-Run StyLua and Luacheck on every touched persisted Lua file, regardless of its
-directory:
+Run StyLua and Luacheck on every changed Lua file, including tests.
 
 ```bash
-stylua \
-  --config-path config/linters/stylua.toml \
-  <file>
+stylua --config-path config/linters/stylua.toml <file>
 luacheck --config config/linters/luacheckrc -- <file>
 ```
 
-The configuration already declares `vim` as a global. Do not add
-`--globals vim`; without an option terminator, Luacheck can consume file paths
-as additional global names.
+Luacheck already recognizes `vim`. Omit `--globals vim` to avoid treating
+file paths as global names.
 
 ## Neovim (`nvim/`)
 
-All Neovim configuration lives in the `nvim/` directory. The following rules
-apply only when working inside that directory unless stated otherwise.
-
-Ignore `nvim/cache/` for all purposes. Do not parse it, search it, or inspect
-files inside it unless explicitly asked to do so.
+Ignore `nvim/cache/` entirely unless explicitly asked to inspect it.
 
 ### References
+
+Consult the installed docs and sources for API and plugin questions.
 
 - Neovim Lua API: `/usr/share/nvim/runtime/doc/lua.txt`
 - Neovim C API: `/usr/share/nvim/runtime/doc/api.txt`
 - Plugin sources (vim.pack): `~/.local/share/nvim/site/pack/core/opt/`
-
-Consult these before answering questions about Neovim APIs or plugin internals.
 
 ### Headless validation
 
@@ -113,36 +82,23 @@ test_dir=$(mktemp -d)
 )
 ```
 
-Do not request broader filesystem permissions merely to let a headless check
-write logs or cache under the home directory. Do not set `XDG_DATA_HOME` for
-ordinary integration checks because the real configuration needs the installed
-plugins. Keep ShaDa disabled because this configuration stores it under
-`~/.config/nvim/cache`.
+For ordinary integration checks, keep `XDG_DATA_HOME` unchanged so Neovim finds
+installed plugins. Disable ShaDa because it writes to `~/.config/nvim/cache`.
+Do not request broader permissions just to write logs or caches.
 
 ### Code conventions
 
-- **APIs:** prefer the `vim` module, including `vim.fs`, `vim.system`,
-  `vim.api`, `vim.keymap.set`, and `vim.opt`, over legacy Vimscript functions
-  such as `vim.fn`. Use `vim.fn` only when no Lua equivalent exists or when it
-  is significantly simpler.
-- **Ex commands:** always use the function-style form,
-  `vim.cmd.sleep('3m')`, never the string form, `vim.cmd('sleep 3m')`.
-- **Descriptions:** always provide a short, meaningful `desc` for
-  `vim.keymap.set` and `vim.api.nvim_create_autocmd`. For `<Leader>` mappings,
-  expose the mnemonic with bracketed key letters, preserving historical
-  Vim/plugin terminology when it explains the mapping. Apply the same bracketed
-  mnemonic convention to LuaSnip descriptions; symbol-only triggers are already
-  self-describing and do not need brackets.
-- **Single-command mappings:** pass the command function directly:
+- Prefer Neovim's Lua APIs. Use `vim.fn` only when a Lua equivalent is
+  unavailable or significantly more complex.
+- Use function-style Ex commands such as `vim.cmd.sleep('3m')`.
+- Give keymaps and autocommands a short, meaningful `desc`. For `<Leader>`
+  mappings and LuaSnip descriptions, bracket mnemonic letters and preserve
+  Vim or plugin terminology when it explains the mapping. Skip brackets for
+  symbol-only snippet triggers.
+- Pass command functions directly for single-command mappings.
 
   ```lua
   vim.keymap.set('n', '<Leader>sp', vim.cmd.split, {
       desc = '[Sp]lit horizontally',
   })
   ```
-
-### Formatting rules
-
-- Use 4-column indentation.
-- Use single quotes.
-- Keep lines within 90 columns.
