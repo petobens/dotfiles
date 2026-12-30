@@ -54,27 +54,34 @@ function M.repo.git(args, cwd)
     return result.stdout
 end
 
--- List the repository's worktrees as { path, branch } with the main checkout first
+-- List the repository's worktrees with the main checkout first
 function M.repo.worktrees(path)
     local root = u.git_root(path)
     if not root then
         return vim.notify('No worktrees: not a Git repository: ' .. path)
     end
-    local listing = M.repo.git({ 'worktree', 'list', '--porcelain' }, root)
+    local listing = M.repo.git({ 'worktree', 'list', '--porcelain', '-z' }, root)
     if not listing then
         return nil
     end
     local trees = {}
-    for line in listing:gmatch('[^\n]+') do
+    for line in listing:gmatch('[^%z]+') do
         local tree_path = line:match('^worktree (.+)')
         local branch = line:match('^branch refs/heads/(.+)')
         if tree_path then
             trees[#trees + 1] = { path = tree_path }
         elseif branch then
             trees[#trees].branch = branch
+        elseif line:match('^HEAD ') and not line:match('^HEAD 0+$') then
+            -- Git reports an all-zero HEAD before a branch's first commit
+            trees[#trees].head = line:sub(6)
+        elseif line:match('^locked') then
+            trees[#trees].locked = true
+        elseif line:match('^prunable') then
+            trees[#trees].prunable = true
         end
     end
-    return trees
+    return trees, root
 end
 
 -- State

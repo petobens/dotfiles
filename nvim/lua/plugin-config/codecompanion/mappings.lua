@@ -429,7 +429,7 @@ local function setup_global_mappings()
     vim.keymap.set('n', '<Leader>gt', function()
         worktrees.browse(create_chat)
     end, {
-        desc = '[G]it work[t]rees: chat, create, merge, or remove',
+        desc = '[G]it work[t]rees: chat, review, create, merge, or remove',
     })
 
     vim.keymap.set('n', '<Leader>cs', function()

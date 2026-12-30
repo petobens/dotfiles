@@ -32,9 +32,9 @@ Arch Linux desktop configuration for Hyprland on Wayland.
 - Run the relevant tests from the repository root after changes.
   - For session pruning or symlink installation, run `uvx pytest tests`.
   - For focus-loss autosave, run `nvim --clean -l tests/autosave.lua`.
-  - For CodeCompanion review loops, ACP session restoration or the open chat
-    picker, run `nvim --clean -l tests/codecompanion.lua`. It uses installed
-    plugins and Markdown parsers with simulated agent replies.
+  - For CodeCompanion review loops, ACP session restoration, the open chat
+    picker or the worktree picker, run `nvim --clean -l tests/codecompanion.lua`.
+    It uses installed plugins and Markdown parsers with simulated agent replies.
 
 ### Linting and formatting
 

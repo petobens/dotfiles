@@ -20,13 +20,38 @@ local function open_file_at_commit_split()
     end
 end
 
-local function open_git_status()
-    vim.cmd.lcd(u.buffer_dir())
-    vim.cmd.Git({ mods = { split = 'botright' } })
+local function arrange_status()
     vim.cmd.wincmd('J')
     vim.cmd.resize('15')
     vim.cmd.normal({ args = { '4j' }, bang = true })
     _G.fugitiveConfig.gstatus_winid = vim.api.nvim_get_current_win()
+end
+
+local function open_git_status()
+    vim.cmd.lcd(u.buffer_dir())
+    vim.cmd.Git({ mods = { split = 'botright' } })
+    arrange_status()
+end
+
+local function open_worktree(path, diff)
+    -- :Git prefers the buffer's repository over :lcd and rejects -C
+    local dir = vim.fn.FugitiveExtractGitDir(path .. '/')
+    if dir == '' then
+        return vim.notify('No Git checkout at ' .. path, vim.log.levels.ERROR)
+    end
+    local args = diff and table.concat(diff, ' ') or ''
+    -- Difftool resolves revisions through the current buffer even with an explicit dir
+    local buf = vim.b[vim.api.nvim_get_current_buf()]
+    local previous = buf.git_dir
+    buf.git_dir = dir
+    local ok, command =
+        pcall(vim.fn['fugitive#Command'], 1, -1, 0, 0, 'botright', args, dir)
+    buf.git_dir = previous
+    assert(ok, command)
+    vim.cmd(command)
+    if not diff then
+        arrange_status()
+    end
 end
 
 local function open_status_file_diff()
@@ -344,3 +369,5 @@ vim.keymap.set('n', '<Leader>bl', function()
     vim.cmd.normal({ args = { '5j' }, bang = true })
     vim.cmd.wincmd('25_')
 end, { desc = '[B]lame [l]ines: open Git blame' })
+
+return { open_worktree = open_worktree }
