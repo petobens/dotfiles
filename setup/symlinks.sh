@@ -110,6 +110,7 @@ symlink "$repo/config/claude/statusline.sh" "$HOME/.claude/statusline.sh"
 symlink "$repo/config/claude/themes" "$HOME/.claude/themes"
 symlink "$repo/config/codex/config.toml" "$HOME/.codex/config.toml"
 symlink "$repo/config/themes" "$HOME/.codex/themes"
+symlink "$repo/config/playwright/cli.config.json" "$HOME/.playwright/cli.config.json"
 
 user_units="$HOME/.config/systemd/user"
 symlink "$repo/config/codex/codex-remote.service" "$user_units/codex-remote.service"

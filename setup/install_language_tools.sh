@@ -36,11 +36,13 @@ npm_packages=(
     @agentclientprotocol/claude-agent-acp
     @agentclientprotocol/codex-acp
     @googleworkspace/gwscli
+    @playwright/cli
     oxfmt
     oxlint
 )
 npm install --global "${npm_packages[@]}"
 npm list --global --depth=0 "${npm_packages[@]}"
+"$HOME/.npm-global/bin/playwright-cli" install-browser chromium
 
 section 'Configuring Rust toolchain'
 rustup default stable
