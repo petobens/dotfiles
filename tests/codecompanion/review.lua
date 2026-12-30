@@ -97,6 +97,17 @@ review.toggle(source)
 finish(partner, 'Change ready')
 finish(source, 'Change ready')
 assert(review.progress(source) == '', 'two approvals should end round one')
+local messages = vim.api.nvim_cmd({ cmd = 'messages' }, { output = true })
+assert(messages:find('Change ready', 1, true), 'missing approval')
+
+-- Cloning a conversation copies the feedback prompt, including the reviewer ID
+local clone = new_chat('codex')
+clone.messages = vim.deepcopy(source.messages)
+review.toggle(clone)
+assert(partner._review_partner == source.bufnr, 'clone took the original reviewer')
+assert(not partner.current_request, 'clone submitted to the original reviewer')
+assert(clone._review_partner and clone._review_partner ~= partner.bufnr)
+review.toggle(clone)
 
 -- Reconnect from the actual feedback prompt in either reopening order
 for _, reopened in ipairs({ partner, source }) do

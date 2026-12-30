@@ -80,14 +80,17 @@ local function reviewer_id(chat)
         or feedback_reviewer_id(chat._acp_restored_messages or {})
 end
 
+local function open_partner(Chat, chat)
+    return chat._review_partner and Chat.buf_get_chat(chat._review_partner)
+end
+
 local function find_reviewer(Chat, implementer, reviewer)
     local cwd = implementer.opts.cwd
     local function matches(chat)
         return chat.adapter.name == reviewer and chat.opts.cwd == cwd
     end
 
-    local buf = implementer._review_partner
-    local chat = buf and Chat.buf_get_chat(buf)
+    local chat = open_partner(Chat, implementer)
     if chat and chat._review_partner == implementer.bufnr and matches(chat) then
         return chat
     end
@@ -99,7 +102,11 @@ local function find_reviewer(Chat, implementer, reviewer)
     for _, item in pairs(Chat.buf_get_chat()) do
         local conn = item.chat.acp_connection
         if conn and conn.session_id == id then
-            return matches(item.chat) and item.chat or nil
+            -- A cloned conversation can refer to another chat's reviewer
+            if matches(item.chat) and not open_partner(Chat, item.chat) then
+                return item.chat
+            end
+            return
         end
     end
 
@@ -140,7 +147,7 @@ function M.review.restore_pair(chat)
         if
             other.adapter.name == review.reviewers[chat.adapter.name]
             and other.opts.cwd == chat.opts.cwd
-            and not (other._review_partner and Chat.buf_get_chat(other._review_partner))
+            and not open_partner(Chat, other)
             and (points_to(chat, other) or points_to(other, chat))
         then
             chat._review_partner = other.bufnr
