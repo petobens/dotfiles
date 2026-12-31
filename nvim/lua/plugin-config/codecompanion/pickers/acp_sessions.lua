@@ -12,9 +12,9 @@ local M = {}
 
 local TITLE_WIDTH = picker_helpers.TITLE_WIDTH + 10
 local ICONS = {
-    current = '\226\151\143', -- ● session open in the current chat
-    loaded = '\226\151\139', -- ○ session open in another chat
-    clock = '\239\128\151', -- nf-fa-clock_o (U+F017)
+    current = '*',
+    loaded = '○',
+    clock = '',
 }
 
 -- Helpers
@@ -28,6 +28,24 @@ local function open_session_map()
         end
     end
     return map
+end
+
+local function update_states(entries, chat)
+    local open = open_session_map()
+    local changed = false
+    for _, e in ipairs(entries) do
+        local bufnr = open[e.session_id]
+        local marker = ' '
+        if bufnr then
+            marker = chat and bufnr == chat.bufnr and ICONS.current or ICONS.loaded
+        end
+        local status = state_helpers.get_turn_state(bufnr) or 'idle'
+        if e.marker ~= marker or e.status ~= status then
+            e.marker, e.status = marker, status
+            changed = true
+        end
+    end
+    return changed
 end
 
 -- Picker entry presentation
@@ -60,7 +78,8 @@ local function make_display(entries)
 
     return function(picker_entry)
         local e = picker_entry.value
-        local marker = e.current and ICONS.current or (e.loaded and ICONS.loaded or ' ')
+        local status = state_helpers.turn_states[e.status]
+        local prefix = e.marker .. status.icon
         local icon = state_helpers.provider_icon(e.adapter)
         local title = picker_helpers.pad_right(e.display_title, title_w)
         local model = picker_helpers.pad_right(e.display_model, model_w)
@@ -81,7 +100,7 @@ local function make_display(entries)
         )
         local line = string.format(
             '%s %s  %s  %s  %s  %s  %s',
-            marker,
+            prefix,
             icon,
             title,
             model,
@@ -89,10 +108,12 @@ local function make_display(entries)
             meta,
             cwd
         )
-        local model_end = #marker + 1 + #icon + 2 + #title + 2 + #model
-        return line, {
-            { { model_end + 1, #line }, 'Comment' },
-        }
+        local model_end = #prefix + 1 + #icon + 2 + #title + 2 + #model
+        return line,
+            {
+                { { #e.marker, #prefix }, status.hl },
+                { { model_end + 1, #line }, 'Comment' },
+            }
     end
 end
 
@@ -131,6 +152,20 @@ local function picker_mappings(chat, entries)
 
     return function(prompt_bufnr, map)
         local current = action_state.get_current_picker(prompt_bufnr)
+        -- Telescope also attaches mappings when resuming a cached picker
+        local function refresh()
+            if not vim.api.nvim_buf_is_loaded(prompt_bufnr) then
+                return
+            end
+            if update_states(entries, chat) then
+                -- Reuse the finder so marked sessions survive status updates
+                current:refresh()
+            end
+            vim.defer_fn(refresh, 1000)
+        end
+        update_states(entries, chat)
+        vim.defer_fn(refresh, 1000)
+
         local session_selected = false
         vim.api.nvim_create_autocmd('BufWipeout', {
             buf = prompt_bufnr,
@@ -251,13 +286,6 @@ local function browse(chat)
     local entries = store.list()
     if #entries == 0 then
         return utils.notify('No ACP sessions found', vim.log.levels.INFO)
-    end
-
-    local open_map = open_session_map()
-    local current_sid = chat and chat.acp_connection and chat.acp_connection.session_id
-    for _, e in ipairs(entries) do
-        e.loaded = open_map[e.session_id] ~= nil
-        e.current = e.session_id == current_sid
     end
 
     local pickers = require('telescope.pickers')

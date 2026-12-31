@@ -25,6 +25,7 @@ require('codecompanion').setup({
 })
 dofile('tests/nvim/codecompanion/open_chats.lua')
 dofile('tests/nvim/codecompanion/worktrees.lua')
+dofile('tests/nvim/codecompanion/acp_sessions.lua')
 require('plugin-config.codecompanion.helpers').usage.refresh = function() end
 ui.setup()
 dofile('tests/nvim/codecompanion/review.lua')
