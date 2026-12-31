@@ -186,7 +186,9 @@ function review.finish(loop, reason)
     if reason then
         review.notify(reason, nil, loop)
     elseif not loop.opinion then
-        vim.api.nvim_echo({ { 'Change ready', 'DiagnosticOk' } }, true)
+        local message =
+            string.format('Change ready (%s)', state.get_chat_name(loop.implementer))
+        vim.api.nvim_echo({ { message, 'DiagnosticOk' } }, true)
     end
 end
 
