@@ -16,7 +16,7 @@ function handler.ensure_connection()
     return true
 end
 
-local function new_chat(name)
+local function new_chat(name, interrupted_prompt)
     local chat = Chat.new({
         adapter = adapters.resolve(name),
         buffer_context = require('codecompanion.utils.context').get(0),
@@ -49,6 +49,9 @@ local function new_chat(name)
             replay('user', 'summary', 'compaction summary')
             replay('user', 'request', 'old request')
             replay('agent', 'latest', 'partial reply')
+            if interrupted_prompt then
+                replay('user', 'feedback', interrupted_prompt)
+            end
             replay('user', 'stop', '[Request interrupted by user]')
             return true
         end,
@@ -58,12 +61,9 @@ end
 
 local source = new_chat('codex')
 local partner = new_chat('claude_code')
+local feedback = 'Use `review-loop` as implementer. Round 1.\nSession: `%s`'
 source._acp_restored_messages = {
-    {
-        role = 'user',
-        content = 'Round 1. Use `analyze-agent-sessions` in session `previous-review`. '
-            .. 'Use `finish-change`',
-    },
+    { role = 'user', content = feedback:format('previous-review') },
 }
 
 -- Claude may replay only the suffix of a compacted transcript
@@ -82,13 +82,13 @@ vim.fn.writefile({
     '{"type":"user","uuid":"summary","isCompactSummary":true}',
     saved_reply('latest', latest),
 }, path)
-require('plugin-config.codecompanion.pickers.acp_sessions.restore').load(partner, {
+local restore = require('plugin-config.codecompanion.pickers.acp_sessions.restore')
+restore.load(partner, {
     adapter = 'claude_code',
     session_id = 'previous-review',
     path = path,
     cwd = vim.uv.cwd(),
 })
-vim.fn.delete(path)
 assert(partner._acp_session_loaded)
 local replay = table.concat(vim.api.nvim_buf_get_lines(partner.bufnr, 0, -1, false), '\n')
 assert(replay:find('partial reply'), 'missing replayed reply')
@@ -97,6 +97,19 @@ local date = os.date('%Y-%m-%d %H:%M:%S', latest)
 assert(replay:find(date, 1, true), 'wrong reply date')
 assert(not parser.messages(partner, partner.header_line), 'interruption became a draft')
 assert(source._review_partner == partner.bufnr, 'restore did not reconnect the pair')
+
+-- Claude can append the interruption marker before any implementer reply
+local codex = new_chat('codex')
+local interrupted =
+    new_chat('claude_code', feedback:format(codex.acp_connection.session_id))
+restore.load(interrupted, {
+    adapter = 'claude_code',
+    session_id = 'interrupted',
+    path = path,
+    cwd = vim.uv.cwd(),
+})
+vim.fn.delete(path)
+assert(interrupted._review_partner == codex.bufnr, 'interruption lost the reviewer')
 
 source._acp_restored_messages = nil
 source.messages = { { role = 'llm', content = 'Implemented' } }
@@ -137,13 +150,23 @@ local summary = [[**Change ready**
 - In the worktree picker, press `Alt+n` to create a worktree.
 - Press `Alt+h` to see all shortcuts.]]
 
+local source_id = source.acp_connection.session_id
 review.toggle(source)
+assert(
+    state.get_last_user_prompt(partner)
+        == ('Use `review-loop` as reviewer. Round 1.\nSession: `%s`'):format(source_id),
+    'reviewer needs the implementer session'
+)
 check_states('waiting', 'running')
 utils.fire('ToolApprovalRequested', { bufnr = partner.bufnr })
 check_states('waiting', 'attention')
 utils.fire('ToolApprovalFinished', { bufnr = partner.bufnr, choice = 'approve' })
 check_states('waiting', 'running')
 finish(partner, 'Change ready')
+assert(
+    state.get_last_user_prompt(source) == feedback:format('previous-review'),
+    'implementer needs the restored reviewer session'
+)
 check_states('running', 'waiting')
 finish(source, 'I will check the feedback.' .. summary)
 check_states('ready', nil)
@@ -177,6 +200,7 @@ review.toggle(source)
 finish(partner, 'Not ready')
 finish(source, 'Change ready')
 assert(review.progress(partner) == 'Reviewer 2.1', 'reviewer rejected the result')
+assert(state.get_last_user_prompt(partner):find('Round 2.', 1, true))
 finish(partner, 'Change ready')
 finish(source, summary .. '\n\nFound a blocker.\n\nNot ready')
 assert(review.progress(partner) == 'Reviewer 3.1', 'fixes need another review')
@@ -226,6 +250,11 @@ assert(not source.current_request, 'late approval restarted the review')
 
 local previous_window = vim.api.nvim_get_current_win()
 review.opinion(source)
+assert(
+    state.get_last_user_prompt(partner)
+        == ('Use `review-loop` for a second opinion.\nSession: `%s`'):format(source_id),
+    'opinion needs the source session without a round'
+)
 vim.api.nvim_set_current_win(previous_window)
 assert(review.progress(source) == 'Source' and review.progress(partner) == 'Opinion')
 vim.cmd.messages('clear')

@@ -8,51 +8,10 @@ local M = {
     review = {},
 }
 
-local verdict_format = 'If the session, latest reply or result is unavailable, stop '
-    .. 'and explain why without a verdict. Otherwise, override any skill verdict '
-    .. 'format. '
-
-local last_line = 'end with `Change ready` or `Not ready` alone on the last line.'
-
 local requests = {
-    opinion = 'Give a brief independent second opinion. Use `analyze-agent-sessions` '
-        .. 'to identify the latest substantive request and result in session `%s`. '
-        .. 'If the result is another opinion, trace it back through earlier turns '
-        .. 'and linked sessions to the original task and any later corrections. '
-        .. 'Check the latest feedback against the actual work. Verify the evidence '
-        .. 'directly. Do not make changes. Explain where you agree or disagree, '
-        .. 'what might be missing and what you recommend.',
-
-    review = 'Round %d. You are the reviewer in an iterative review loop. '
-        .. 'Use `analyze-agent-sessions` to identify the current task, '
-        .. 'its requirements, subsequent corrections and deliverables in session '
-        .. '`%s`. Independently review each actual result against the request '
-        .. 'using relevant tools and skills. Do not '
-        .. 'make changes. Inspect live documents directly. Use `review-diff` only '
-        .. "for repository changes, including new files. Then read the session's "
-        .. 'latest completed assistant reply. Separate optional suggestions from '
-        .. 'material blockers. Approve only if no blockers remain. '
-        .. verdict_format
-        .. 'In your review, '
-        .. last_line,
-
-    -- feedback_reviewer_id() matches this opening and the finish-change reference
-    implement = 'Round %d. You are the implementer in an iterative review loop. '
-        .. 'Use `analyze-agent-sessions` to read the latest completed '
-        .. 'assistant reply in session `%s`. Verify the feedback against the actual '
-        .. 'result. Fix real issues within the original scope and permissions, then '
-        .. 'validate using relevant tools and skills. Use `finish-change` only for '
-        .. 'repository changes. Do not commit. '
-        .. verdict_format
-        .. 'If you changed anything this round or blockers remain, use `Not ready`. '
-        .. 'If you and the reviewer both approve, start with `**Change ready**` '
-        .. 'alone on the first line, then `### Summary of changes` and short bullets. '
-        .. 'Lead with the answer to the original request. Name the affected feature '
-        .. 'and give exact actions or shortcuts where useful. Fold review fixes into '
-        .. 'the relevant bullets. Mention material limitations, skip routine checks '
-        .. 'and review chatter, and do not repeat the verdict. '
-        .. 'In all other rounds, briefly report fixes or outstanding issues and '
-        .. last_line,
+    opinion = 'Use `review-loop` for a second opinion.\nSession: `%s`',
+    review = 'Use `review-loop` as reviewer. Round %d.\nSession: `%s`',
+    implement = 'Use `review-loop` as implementer. Round %d.\nSession: `%s`',
 }
 
 -- Chat helpers
@@ -72,13 +31,13 @@ end
 
 -- The last feedback request identifies the reviewer even after a restart
 local function feedback_reviewer_id(messages)
+    -- Claude can append an interruption notice after the closing backtick
+    local feedback =
+        '^Use `review%-loop` as implementer%. Round %d+%.%s+Session: `([%w-]+)`'
     for i = #messages, 1, -1 do
         local msg = messages[i]
         if msg.role == 'user' and type(msg.content) == 'string' then
-            local id = msg.content:match(
-                '^Round %d+%. .-Use `analyze%-agent%-sessions` .-in session `([%w-]+)`'
-                    .. '.-Use `finish%-change`'
-            )
+            local id = msg.content:match(feedback)
             if id then
                 return id
             end
