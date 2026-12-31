@@ -72,7 +72,20 @@ local packages = {
     plugin('L3MON4D3/LuaSnip', 'luasnip_config'),
     plugin('saghen/blink.cmp', {
         build = function()
-            require('blink.cmp').build():pwait()
+            local blink = require('blink.cmp')
+            local root = blink.get_repo_root()
+            -- Blink keys its library by commit, even for Lua-only updates
+            local refs = { 'git', 'rev-parse', 'HEAD@{1}', 'HEAD' }
+            local opts = { cwd = root }
+            local old, new = vim.system(refs, opts):wait().stdout:match('^(%x+)\n(%x+)\n')
+            local diff =
+                { 'git', 'diff', '--quiet', old, new, '--', '*.rs', 'Cargo.*', '.cargo' }
+            if old and vim.system(diff, opts):wait().code == 0 then
+                local path = require('blink.lib.native').library_path
+                local name = blink.get_library_name()
+                vim.uv.fs_link(path(root, name, old), path(root, name, new))
+            end
+            blink.build():wait()
         end,
         config = 'blink_cmp_config',
     }),
