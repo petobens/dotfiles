@@ -441,7 +441,7 @@ local function setup_global_mappings()
     })
 
     vim.keymap.set('n', '<Leader>cf', open_chats.next_actionable, {
-        desc = '[C]hat: [f]ocus next chat needing attention',
+        desc = '[C]hat: [f]ocus next active chat by priority',
     })
 
     vim.keymap.set('n', '<Leader>gt', browse_worktrees, {

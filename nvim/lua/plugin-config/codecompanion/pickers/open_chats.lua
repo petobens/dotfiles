@@ -147,7 +147,7 @@ local function elapsed(bufnr, status)
     return string.format('%d:%02d', math.floor(seconds / 60), seconds % 60)
 end
 
-local priority = { attention = 1, stopped = 2, ready = 3 }
+local priority = { attention = 1, stopped = 2, ready = 3, running = 4 }
 
 local function collect_entries(current_chat, cwd)
     local current_bufnr = current_chat and current_chat.bufnr
@@ -181,7 +181,7 @@ local function collect_entries(current_chat, cwd)
     end
 
     table.sort(entries, function(a, b)
-        local pa, pb = priority[a.status] or 4, priority[b.status] or 4
+        local pa, pb = priority[a.status] or math.huge, priority[b.status] or math.huge
         if pa ~= pb then
             return pa < pb
         end
@@ -210,7 +210,7 @@ function M.next_actionable()
         end
     end
     if not target then
-        return vim.notify('No other chat needs attention')
+        return vim.notify('No other active chats')
     end
     target.open()
     -- CodeCompanion can reuse a background float without focusing it
