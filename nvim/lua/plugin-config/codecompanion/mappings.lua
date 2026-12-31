@@ -73,6 +73,10 @@ local function create_chat(cwd)
     end, 100)
 end
 
+local function browse_worktrees()
+    worktrees.browse(create_chat)
+end
+
 local function create_chat_in_directory(chat_obj)
     local cwd = chat_obj.opts.cwd or vim.uv.cwd()
     local root = u.git_root(cwd)
@@ -292,6 +296,11 @@ local function setup_codecompanion_filetype_mappings(e)
         open_chats.browse(codecompanion.buf_get_chat(bufnr))
     end, { buf = bufnr, desc = 'Browse open CodeCompanion chats' })
 
+    vim.keymap.set('i', '<A-g>', browse_worktrees, {
+        buf = bufnr,
+        desc = 'Browse Git worktrees',
+    })
+
     vim.keymap.set('n', '<Leader>gf', open_file_link, {
         buf = bufnr,
         desc = '[G]o to [f]ile link on current line',
@@ -426,9 +435,7 @@ local function setup_global_mappings()
         desc = '[C]hat [b]uffers: browse open CodeCompanion chats',
     })
 
-    vim.keymap.set('n', '<Leader>gt', function()
-        worktrees.browse(create_chat)
-    end, {
+    vim.keymap.set('n', '<Leader>gt', browse_worktrees, {
         desc = '[G]it work[t]rees: chat, review, create, merge, or remove',
     })
 
