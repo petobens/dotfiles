@@ -7,7 +7,7 @@ from pathlib import Path
 
 def test_symlinks(tmp_path: Path) -> None:
     """Preserve existing files once and leave working links after a second run."""
-    repo = Path(__file__).resolve().parents[1]
+    repo = Path(__file__).resolve().parents[2]
     home = tmp_path / "home"
     state = tmp_path / "state"
     nvim = home / ".config/nvim"

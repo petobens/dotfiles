@@ -13,7 +13,8 @@ Arch Linux desktop configuration for Hyprland on Wayland.
 - `setup/` contains package lists, installation and recovery scripts, udev
   rules and the disposable QEMU environment in `setup/vm/`. Update
   `setup/symlinks.sh` when moving files it links into the home directory.
-- `tests/` contains regression tests for scripts and Neovim configuration.
+- `tests/` mirrors the top-level directories under test. Put script tests in
+  `tests/bin/`, Neovim tests in `tests/nvim/` and setup tests in `tests/setup/`.
 - `typst/packages/local/` contains local Typst packages and templates.
 
 ## General rules
@@ -31,10 +32,11 @@ Arch Linux desktop configuration for Hyprland on Wayland.
 - Skip tests for cosmetic changes, simple settings and straightforward mappings.
 - Run the relevant tests from the repository root after changes.
   - For session pruning or symlink installation, run `uvx pytest tests`.
-  - For focus-loss autosave, run `nvim --clean -l tests/autosave.lua`.
-  - For CodeCompanion review loops, ACP session restoration, the open chat
-    picker or the worktree picker, run `nvim --clean -l tests/codecompanion.lua`.
-    It uses installed plugins and Markdown parsers with simulated agent replies.
+  - For focus-loss autosave, run `nvim --clean -l tests/nvim/autosave.lua`.
+  - Run `nvim --clean -l tests/nvim/codecompanion.lua` for review loops, ACP
+    session restoration and the session, open chat and worktree pickers.
+    The suite uses installed plugins and Markdown parsers with simulated agent
+    replies.
 
 ### Linting and formatting
 

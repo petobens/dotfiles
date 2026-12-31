@@ -5,7 +5,7 @@ import runpy
 from pathlib import Path
 from unittest.mock import patch
 
-pruner = runpy.run_path(str(Path(__file__).parents[1] / "bin/ai_session_prune"))
+pruner = runpy.run_path(str(Path(__file__).parents[2] / "bin/ai_session_prune"))
 
 
 def test_partial_session(tmp_path: Path) -> None:

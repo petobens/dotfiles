@@ -23,9 +23,9 @@ require('codecompanion').setup({
         chat = { roles = { llm = ui.llm_role } },
     },
 })
-dofile('tests/codecompanion/open_chats.lua')
-dofile('tests/codecompanion/worktrees.lua')
+dofile('tests/nvim/codecompanion/open_chats.lua')
+dofile('tests/nvim/codecompanion/worktrees.lua')
 require('plugin-config.codecompanion.helpers').usage.refresh = function() end
 ui.setup()
-dofile('tests/codecompanion/review.lua')
+dofile('tests/nvim/codecompanion/review.lua')
 print('CodeCompanion tests passed')
