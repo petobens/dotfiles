@@ -118,7 +118,7 @@ end
 
 review.toggle(source)
 finish(partner, 'Change ready')
-finish(source, 'Change ready')
+finish(source, '- Enter reuses a chat.\n- Alt+c starts a new one.\n\nChange ready')
 assert(review.progress(source) == '', 'two approvals should end round one')
 local messages = vim.api.nvim_cmd({ cmd = 'messages' }, { output = true })
 assert(messages:find('Change ready', 1, true), 'missing approval')

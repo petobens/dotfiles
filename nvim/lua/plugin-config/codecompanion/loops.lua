@@ -38,9 +38,12 @@ local requests = {
         .. 'assistant reply in session `%s`. Verify the feedback against the actual '
         .. 'result. Fix real issues within the original scope and permissions, then '
         .. 'validate using relevant tools and skills. Use `finish-change` only for '
-        .. 'repository changes. Do not commit. Summarize all work across rounds in '
-        .. 'one or two short sentences. Report blockers. If you changed anything '
-        .. 'this round or blockers remain, use `Not ready`. '
+        .. 'repository changes. Do not commit. If you changed anything this round '
+        .. 'or blockers remain, use `Not ready`. If you and the reviewer both '
+        .. 'approve, summarize the full result in short, concrete bullets before '
+        .. 'the verdict. Cover the original work and review fixes, grouping related '
+        .. 'changes by their effect on the user. Otherwise, briefly report fixes '
+        .. 'or outstanding issues. '
         .. verdict_format,
 }
 
