@@ -55,7 +55,7 @@ vim.keymap.set(
 )
 vim.keymap.set('n', '<Leader>rv', function()
     vim.cmd.update({ mods = { silent = true, noautocmd = true } })
-    vim.cmd.restart({ bang = true, args = { '+qall!', 'RestoreSession' } })
+    vim.cmd.restart({ bang = true, args = { 'RestoreSession' } })
 end, { desc = '[R]estart N[v]im and restore session' })
 vim.keymap.set('n', '<Leader>kv', vim.cmd.qall, { desc = '[K]ill N[v]im: quit all' })
 
@@ -95,6 +95,9 @@ vim.keymap.set('n', '<A-o>', function()
     vim.cmd.only()
     vim.cmd.normal('zv')
 end, { desc = 'Close all other windows (make current only window)' })
+vim.keymap.set('n', '<Leader>wp', function()
+    vim.wo.winpinned = not vim.wo.winpinned
+end, { desc = '[W]indow [p]in: toggle' })
 vim.keymap.set('n', '<Leader>sp', vim.cmd.split, { desc = '[Sp]lit horizontally' })
 vim.keymap.set('n', '<Leader>vs', vim.cmd.vsplit, { desc = '[V]ertical [s]plit' })
 vim.keymap.set('n', '<C-x>', function()
