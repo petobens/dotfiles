@@ -111,6 +111,47 @@ for _, key in ipairs({ '<A-b>', '<A-s>' }) do
 end
 
 local actions = require('telescope.actions')
+do
+    local picker = select_feature()
+    local border = picker.prompt_border
+    for _, height in ipairs({ 30, 50 }) do
+        local row = api.nvim_win_get_position(picker.prompt_win)[1]
+        vim.o.lines = height
+        assert(vim.wait(1000, function()
+            return api.nvim_win_get_position(picker.prompt_win)[1] ~= row
+        end))
+        local bottom = vim.fn.getwininfo(border.winid)[1].botline
+        local footer = api.nvim_buf_get_lines(border.bufnr, bottom - 1, bottom, false)[1]
+        assert(footer:find('Alt+h:help', 1, true), 'Worktree footer hidden after resize')
+    end
+    actions.close(picker.prompt_bufnr)
+end
+
+do
+    local picker = select_feature()
+    local toggle = vim.fn.maparg('<A-h>', 'i', false, true).callback
+    local function open_help()
+        local windows = api.nvim_list_wins()
+        toggle()
+        assert(api.nvim_get_current_buf() == picker.prompt_bufnr)
+        for _, win in ipairs(api.nvim_list_wins()) do
+            if not vim.list_contains(windows, win) then
+                local buf = api.nvim_win_get_buf(win)
+                local lines = api.nvim_buf_get_lines(buf, 0, -1, false)
+                assert(table.concat(lines, '\n'):find('Alt+m', 1, true))
+                return buf
+            end
+        end
+        error('Missing worktree help')
+    end
+    local help = open_help()
+    toggle()
+    assert(not api.nvim_buf_is_valid(help))
+    help = open_help()
+    actions.close(picker.prompt_bufnr)
+    assert(not api.nvim_buf_is_valid(help))
+end
+
 local function new_chat(path)
     return require('codecompanion.interactions.chat').new({
         adapter = require('codecompanion.adapters').resolve('openai'),

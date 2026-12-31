@@ -6,6 +6,8 @@ local git = helpers.repo.git
 
 local M = {}
 
+-- Git helpers
+
 -- Git's unmerged porcelain codes contain U, except for both added or both deleted
 local function conflict_count(status)
     local count = 0
@@ -27,6 +29,7 @@ local function diff_args(tree, ...)
     return vim.list_extend(args, { tree.base, '--' })
 end
 
+-- Worktree rows and statistics
 local function make_finder(trees, root, selected)
     local width = 0
     local rows, chats = {}, {}
@@ -177,6 +180,7 @@ local function load_stats(picker)
     end
 end
 
+-- Diff preview
 local function preview(self, entry)
     local tree, buf = entry.value, self.state.bufnr
     if not tree.status then
@@ -210,6 +214,7 @@ local function preview(self, entry)
     )
 end
 
+-- File and Git views
 local function open(tree, chat, action)
     if
         chat
@@ -244,6 +249,90 @@ local function open(tree, chat, action)
     require('plugin-config.fugitive_config').open_worktree(path, diff)
 end
 
+-- Picker footer and help
+local function window_options(picker, columns, lines)
+    local layout =
+        require('telescope.pickers.window').get_window_options(picker, columns, lines)
+    local width = layout.prompt.width
+    -- Reserve space for help and the padding on both sides of the footer
+    local title, suffix = 'Worktrees (', 'Alt+h:help)'
+    local hints = { 'Alt+n:create', 'Alt+d:remove', 'Enter:chats', 'Ctrl+t:files' }
+    for _, hint in ipairs(hints) do
+        local next_title = title .. hint .. ', '
+        if #next_title + #suffix + 2 > width then
+            break
+        end
+        title = next_title
+    end
+    layout.prompt.title = { { pos = 'S', text = title .. suffix } }
+    -- Let Telescope move the prompt before Plenary redraws the border.
+    -- Redrawing at the old position can hide the footer on a smaller screen.
+    if picker.prompt_border then
+        picker.prompt_border._border_win_options.title = layout.prompt.title
+    end
+    return layout
+end
+
+local function attach_help(picker, prompt_bufnr, map)
+    local help_win
+    local function close_help()
+        if help_win and vim.api.nvim_win_is_valid(help_win) then
+            vim.api.nvim_win_close(help_win, true)
+        end
+        help_win = nil
+    end
+    vim.api.nvim_create_autocmd('BufLeave', {
+        buffer = prompt_bufnr,
+        desc = 'Close worktree help',
+        callback = close_help,
+    })
+    map('i', '<A-h>', function()
+        if help_win and vim.api.nvim_win_is_valid(help_win) then
+            return close_help()
+        end
+        local lines = {
+            'Alt+n   Create worktree',
+            'Alt+d   Remove worktree',
+            'Enter   Browse chats',
+            'Ctrl+t  Browse files',
+            'Alt+c   New chat',
+            'Alt+r   Refresh worktrees',
+            'Alt+m   Merge into main checkout',
+            'Alt+s   Git status',
+            'Alt+b   Branch diff',
+            'Alt+q   Diff in quickfix',
+        }
+        -- Keep the bottom result visible in short terminals
+        local width = 32
+        if
+            vim.api.nvim_win_get_height(picker.results_win) < #lines + 3
+            and vim.o.columns >= 62
+        then
+            width = 58
+            for i = 1, 5 do
+                lines[i] = string.format('%-26s%s', lines[i], table.remove(lines, 6))
+            end
+        end
+        local buf = vim.api.nvim_create_buf(false, true)
+        vim.bo[buf].bufhidden = 'wipe'
+        vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+        help_win = vim.api.nvim_open_win(buf, false, {
+            relative = 'win',
+            win = picker.results_win,
+            row = 0,
+            col = 1,
+            width = width,
+            height = #lines,
+            title = ' Worktrees (Alt+h:close) ',
+            border = 'rounded',
+            style = 'minimal',
+            focusable = false,
+            zindex = 100,
+        })
+    end, { desc = 'Toggle worktree help' })
+end
+
+-- Picker setup
 function M.browse(create_chat)
     -- In a chat, use the chat's directory instead of the chat buffer's name
     local chat = codecompanion.buf_get_chat(vim.api.nvim_get_current_buf())
@@ -258,9 +347,10 @@ function M.browse(create_chat)
 
     require('telescope.pickers')
         .new({}, {
-            prompt_title = 'Worktrees (Enter chat, Alt+c new chat, Ctrl+t files)',
-            results_title = 'Alt+r refresh, Alt+n create, Alt+m merge, Alt+d remove',
-            preview_title = 'Alt+s status, Alt+b branch diff, Alt+q quickfix',
+            prompt_title = 'Worktrees',
+            get_window_options = window_options,
+            results_title = false,
+            preview_title = false,
             previewer = require('telescope.previewers').new_buffer_previewer({
                 define_preview = preview,
             }),
@@ -275,6 +365,7 @@ function M.browse(create_chat)
                 local picker = action_state.get_current_picker(prompt_bufnr)
                 load_stats(picker)
 
+                -- Refresh and selection
                 local function refresh()
                     local updated = helpers.repo.worktrees(main)
                     if updated then
@@ -303,20 +394,7 @@ function M.browse(create_chat)
                     end
                 end
 
-                actions.select_default:replace(choose('chat'))
-                map('i', '<A-c>', choose('new_chat'))
-                map('n', '<A-c>', choose('new_chat'))
-                map('i', '<A-s>', choose('status'))
-                map('i', '<A-b>', choose('diff'))
-                map('i', '<A-q>', choose('quickfix'))
-                map('i', '<C-t>', choose('files'))
-                map('i', '<A-r>', refresh)
-                map('n', 's', choose('status'))
-                map('n', 'b', choose('diff'))
-                map('n', 'Q', choose('quickfix'))
-                map('n', '<C-t>', choose('files'))
-                map('n', 'r', refresh)
-
+                -- Worktree actions
                 local function new()
                     local typed = vim.trim(action_state.get_current_line())
                     actions.close(prompt_bufnr)
@@ -440,9 +518,24 @@ function M.browse(create_chat)
                     end
                 end
 
+                -- Key mappings
+                attach_help(picker, prompt_bufnr, map)
+                actions.select_default:replace(choose('chat'))
+                map('i', '<A-c>', choose('new_chat'))
+                map('i', '<A-s>', choose('status'))
+                map('i', '<A-b>', choose('diff'))
+                map('i', '<A-q>', choose('quickfix'))
+                map('i', '<C-t>', choose('files'))
+                map('i', '<A-r>', refresh)
                 map('i', '<A-n>', new)
                 map('i', '<A-m>', merge)
                 map('i', '<A-d>', remove)
+                map('n', '<A-c>', choose('new_chat'))
+                map('n', 's', choose('status'))
+                map('n', 'b', choose('diff'))
+                map('n', 'Q', choose('quickfix'))
+                map('n', '<C-t>', choose('files'))
+                map('n', 'r', refresh)
                 map('n', 'd', remove)
                 return true
             end,
