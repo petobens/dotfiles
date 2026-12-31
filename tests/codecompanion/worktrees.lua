@@ -54,8 +54,8 @@ vim.o.columns, vim.o.lines = 200, 50
 vim.cmd.edit(main .. '/base')
 local source = api.nvim_get_current_buf()
 local cwd = vim.uv.cwd()
-local function select_feature()
-    worktrees.browse(error)
+local function select_feature(create_chat)
+    worktrees.browse(create_chat or error)
     local prompt = api.nvim_get_current_buf()
     local picker = require('telescope.actions.state').get_current_picker(prompt)
     assert(vim.wait(1000, function()
@@ -109,6 +109,50 @@ for _, key in ipairs({ '<A-b>', '<A-s>' }) do
     assert(api.nvim_get_current_buf() == source and vim.uv.cwd() == cwd)
     assert(vim.fn.FugitiveWorkTree() == main)
 end
+
+local actions = require('telescope.actions')
+local function new_chat(path)
+    return require('codecompanion.interactions.chat').new({
+        adapter = require('codecompanion.adapters').resolve('openai'),
+        buffer_context = require('codecompanion.utils.context').get(0),
+        cwd = path,
+        hidden = true,
+    })
+end
+
+local unrelated = new_chat(main)
+local created = {}
+local function create_chat(path)
+    assert(path == linked)
+    created[#created + 1] = new_chat(path)
+end
+actions.select_default(select_feature(create_chat).prompt_bufnr)
+assert(#created == 1)
+actions.select_default(select_feature().prompt_bufnr)
+assert(api.nvim_get_current_buf() == created[1].bufnr, 'expected existing chat')
+created[1].ui:hide()
+select_feature(create_chat)
+vim.fn.maparg('<A-c>', 'i', false, true).callback()
+assert(#created == 2)
+actions.select_default(select_feature().prompt_bufnr)
+local chat_prompt = api.nvim_get_current_buf()
+local chats = require('telescope.actions.state').get_current_picker(chat_prompt)
+assert(
+    vim.wait(1000, function()
+        return chats.manager and chats.manager:num_results() == 2
+    end),
+    'expected only the selected worktree chats'
+)
+for i = 1, 2 do
+    assert(chats.manager:get_entry(i).value.cwd == linked)
+end
+chats:set_selection(chats:get_row(2))
+actions.select_default(chat_prompt)
+assert(api.nvim_get_current_buf() == created[2].bufnr)
+created[2].ui:hide()
+created[2]:close()
+created[1]:close()
+unrelated:close()
 
 select_feature()
 vim.fn.maparg('<C-t>', 'i', false, true).callback()
@@ -183,6 +227,75 @@ vim.fn.maparg('d', 'n', false, true).callback()
 vim.fn.confirm = confirm
 assert(not vim.uv.fs_stat(current), 'explicit confirmation should allow removal')
 require('telescope.actions').close(prompt)
+vim.cmd.bdelete()
+api.nvim_set_current_buf(source)
+
+-- Conflict resolution belongs to the main checkout even from a linked worktree
+-- A tag with the same name must not redirect the merge to the branch point
+git(main, 'tag', '--no-sign', 'feature', branch_point)
+vim.fn.writefile({ 'trunk version' }, main .. '/base')
+git(main, 'commit', '-qam', 'conflicting edit')
+vim.cmd.edit(linked .. '/base')
+local function merge_feature(expect_success)
+    worktrees.browse(error)
+    local current_picker =
+        require('telescope.actions.state').get_current_picker(api.nvim_get_current_buf())
+    assert(vim.wait(2000, function()
+        return current_picker:get_selection()
+            and current_picker:get_selection().value.path == linked
+    end))
+    local notify, message = vim.notify
+    vim.notify = function(text)
+        message = text
+    end
+    vim.fn.maparg('<A-m>', 'i', false, true).callback()
+    vim.notify = notify
+    if expect_success then
+        actions.close(current_picker.prompt_bufnr)
+    else
+        assert(vim.bo.filetype == 'fugitive' and vim.fn.FugitiveWorkTree() == main)
+        vim.cmd.close()
+    end
+    return message
+end
+
+assert(merge_feature():find('1 conflicted file', 1, true))
+assert(git(main, 'rev-parse', 'MERGE_HEAD') == git(linked, 'rev-parse', 'HEAD'))
+worktrees.browse(error)
+local conflict_prompt = api.nvim_get_current_buf()
+local conflict_picker =
+    require('telescope.actions.state').get_current_picker(conflict_prompt)
+assert(
+    vim.wait(2000, function()
+        local lines = api.nvim_buf_get_lines(conflict_picker.results_bufnr, 0, -1, false)
+        return table.concat(lines, ' '):find('trunk%s+conflict') ~= nil
+    end),
+    'missing conflict indicator'
+)
+actions.close(conflict_prompt)
+assert(merge_feature():find('1 conflicted file', 1, true))
+vim.fn.writefile({ 'resolved' }, main .. '/base')
+git(main, 'add', 'base')
+assert(merge_feature():find('pending merge', 1, true))
+git(main, 'merge', '--abort')
+
+-- Merge only committed changes, even when the selected worktree is dirty
+git(main, 'revert', '--no-edit', 'HEAD')
+local warning = 'Uncommitted changes were not merged'
+local merged = merge_feature(true)
+assert(git(main, 'log', '-1', '--format=%s') == "Merge branch 'feature' into trunk")
+assert(git(main, 'show', 'HEAD:base') == 'committed')
+assert(merged:find(warning, 1, true), merged)
+local unchanged = merge_feature(true)
+assert(
+    not unchanged:find('Merged', 1, true) and unchanged:find(warning, 1, true),
+    unchanged
+)
+git(linked, 'commit', '-qam', 'tracked edits')
+assert(merge_feature(true):find(warning, 1, true), 'untracked file left behind')
+git(linked, 'add', 'untracked', 'after-refresh')
+git(linked, 'commit', '-qm', 'remaining files')
+assert(not merge_feature(true):find(warning, 1, true))
 api.nvim_set_current_buf(source)
 vim.cmd.bdelete()
 vim.fn.delete(tmp, 'rf')

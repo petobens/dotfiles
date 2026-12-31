@@ -1,9 +1,22 @@
 local codecompanion = require('codecompanion')
 local helpers = require('plugin-config.codecompanion.helpers')
+local open_chats = require('plugin-config.codecompanion.pickers.open_chats')
 local u = require('utils')
 local git = helpers.repo.git
 
 local M = {}
+
+-- Git's unmerged porcelain codes contain U, except for both added or both deleted
+local function conflict_count(status)
+    local count = 0
+    for line in status:gmatch('[^\n]+') do
+        local code = line:sub(1, 2)
+        if code:find('U') or code == 'AA' or code == 'DD' then
+            count = count + 1
+        end
+    end
+    return count
+end
 
 -- Include tracked edits, but exclude commits made only in the main checkout
 local function diff_args(tree, ...)
@@ -47,7 +60,7 @@ local function make_finder(trees, root, selected)
         items = {
             { width = 1 + math.min(chat_width, 12) },
             { width = math.min(width, 30) },
-            { width = 7 },
+            { width = 8 },
             { width = 9 },
             {},
             {},
@@ -77,7 +90,9 @@ local function make_finder(trees, root, selected)
                     { tree.label, active and 'Title' or 'Normal' },
                     {
                         tree.state or '…',
-                        tree.state == 'clean' and 'DiagnosticOk' or 'DiagnosticWarn',
+                        tree.state == 'conflict' and 'DiagnosticError'
+                            or tree.state == 'clean' and 'DiagnosticOk'
+                            or 'DiagnosticWarn',
                     },
                     tree.files or '',
                     { string.format('%5s', tree.added or ''), 'GitSignsAdd' },
@@ -123,6 +138,8 @@ local function load_stats(picker)
                 tree.state = tree.status == '' and 'clean' or 'dirty'
                 if result.code ~= 0 then
                     tree.state = 'error'
+                elseif conflict_count(tree.status) > 0 then
+                    tree.state = 'conflict'
                 end
             elseif name == 'commits' then
                 local ahead, behind = result.stdout:match('^(%d+)%s+(%d+)')
@@ -241,10 +258,9 @@ function M.browse(create_chat)
 
     require('telescope.pickers')
         .new({}, {
-            prompt_title = 'Worktrees (Enter chat, Ctrl+t files, Alt+s status, '
-                .. 'Alt+b diff, Alt+q quickfix)',
-            results_title = 'Alt+r refresh, Alt+n new, Alt+m merge commits, Alt+d remove',
-            preview_title = 'Status and tracked changes since branch point',
+            prompt_title = 'Worktrees (Enter chat, Alt+c new chat, Ctrl+t files)',
+            results_title = 'Alt+r refresh, Alt+n create, Alt+m merge, Alt+d remove',
+            preview_title = 'Alt+s status, Alt+b branch diff, Alt+q quickfix',
             previewer = require('telescope.previewers').new_buffer_previewer({
                 define_preview = preview,
             }),
@@ -262,6 +278,7 @@ function M.browse(create_chat)
                 local function refresh()
                     local updated = helpers.repo.worktrees(main)
                     if updated then
+                        trees = updated
                         picker.selection_strategy = 'follow'
                         picker:refresh(make_finder(updated, root, picker:get_selection()))
                         load_stats(picker)
@@ -277,6 +294,8 @@ function M.browse(create_chat)
                         local tree = selection.value
                         actions.close(prompt_bufnr)
                         if action == 'chat' then
+                            open_chats.browse(chat, tree.path, create_chat)
+                        elseif action == 'new_chat' then
                             create_chat(tree.path)
                         else
                             open(tree, chat, action)
@@ -285,6 +304,8 @@ function M.browse(create_chat)
                 end
 
                 actions.select_default:replace(choose('chat'))
+                map('i', '<A-c>', choose('new_chat'))
+                map('n', '<A-c>', choose('new_chat'))
                 map('i', '<A-s>', choose('status'))
                 map('i', '<A-b>', choose('diff'))
                 map('i', '<A-q>', choose('quickfix'))
@@ -315,19 +336,76 @@ function M.browse(create_chat)
                     )
                 end
 
+                local function show_pending_merge(failure)
+                    local status = git({ 'status', '--porcelain', '-uno' }, main)
+                    if not status then
+                        return true
+                    end
+                    local count = conflict_count(status)
+                    -- MERGE_HEAD stays until the merge is committed or aborted
+                    local head =
+                        { 'git', '-C', main, 'rev-parse', '-q', '--verify', 'MERGE_HEAD' }
+                    if count == 0 and vim.system(head):wait().code ~= 0 then
+                        return false
+                    end
+                    actions.close(prompt_bufnr)
+                    open(trees[1], chat, 'status')
+                    local message =
+                        'Finish or abort the pending merge in the main checkout'
+                    if count > 0 then
+                        local files = count == 1 and 'file' or 'files'
+                        message = ('%d conflicted %s in the main checkout'):format(
+                            count,
+                            files
+                        )
+                    elseif failure then
+                        message = failure .. '\n' .. message
+                    end
+                    vim.notify(message, vim.log.levels.WARN)
+                    return true
+                end
+
                 local function merge()
                     local selection = action_state.get_selected_entry()
                     local branch = selection and selection.value.branch
                     if not branch or selection.value.path == main then
                         return vim.notify('Select a worktree branch to merge')
                     end
-                    local output = git({ 'merge', '--no-edit', branch }, main)
+                    if show_pending_merge() then
+                        return
+                    end
+                    -- Disambiguate tags without putting refs/heads/ in the subject
+                    local ref = 'refs/heads/' .. branch
+                    local subject = "Merge branch '" .. branch .. "'"
+                    local target = trees[1].branch
+                    if target and target ~= 'master' then
+                        subject = subject .. ' into ' .. target
+                    end
+                    local cmd =
+                        { 'git', '-C', main, 'merge', '--no-edit', '-m', subject, ref }
+                    local result = vim.system(cmd, { text = true }):wait()
                     -- Reload open buffers whose files the merge changed
                     vim.cmd.checktime()
-                    refresh()
-                    if output then
-                        vim.notify('Merged ' .. branch .. '\n' .. vim.trim(output))
+                    if result.code == 0 then
+                        local message = branch .. '\n' .. vim.trim(result.stdout)
+                        local status = git(
+                            { 'status', '--porcelain', '-unormal' },
+                            selection.value.path
+                        )
+                        if status and status ~= '' then
+                            message = message .. '\nUncommitted changes were not merged'
+                            vim.notify(message, vim.log.levels.WARN)
+                        else
+                            vim.notify(message)
+                        end
+                    else
+                        local failure = vim.trim(result.stdout .. result.stderr)
+                        if show_pending_merge(failure) then
+                            return
+                        end
+                        vim.notify(failure, vim.log.levels.ERROR)
                     end
+                    refresh()
                 end
 
                 local function remove()

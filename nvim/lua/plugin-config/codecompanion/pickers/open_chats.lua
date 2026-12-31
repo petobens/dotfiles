@@ -135,7 +135,7 @@ end
 
 local priority = { attention = 1, stopped = 2 }
 
-local function collect_entries(current_chat)
+local function collect_entries(current_chat, cwd)
     local current_bufnr = current_chat and current_chat.bufnr
     local entries = {}
 
@@ -160,6 +160,12 @@ local function collect_entries(current_chat)
         }
     end
 
+    if cwd then
+        entries = vim.tbl_filter(function(entry)
+            return entry.cwd == cwd
+        end, entries)
+    end
+
     table.sort(entries, function(a, b)
         local pa, pb = priority[a.status] or 3, priority[b.status] or 3
         if pa ~= pb then
@@ -174,11 +180,16 @@ local function collect_entries(current_chat)
     return entries
 end
 
-function M.browse(chat)
-    local entries = collect_entries(chat)
+function M.browse(chat, cwd, create_chat)
+    local entries = collect_entries(chat, cwd)
     if #entries == 0 then
+        if create_chat then
+            return create_chat(cwd)
+        end
         vim.notify('No open CodeCompanion chats', vim.log.levels.INFO)
         return
+    elseif cwd and #entries == 1 then
+        return entries[1].open()
     end
 
     local pickers = require('telescope.pickers')
@@ -210,7 +221,8 @@ function M.browse(chat)
 
     pickers
         .new({}, {
-            prompt_title = 'Open CodeCompanion Chats (<A-r>:rename)',
+            prompt_title = cwd and 'Worktree chats (Alt+r rename)'
+                or 'Open CodeCompanion Chats (<A-r>:rename)',
             finder = finder(),
             on_complete = {
                 function(picker)
@@ -230,7 +242,7 @@ function M.browse(chat)
                         return
                     end
                     local picker = action_state.get_current_picker(prompt_bufnr)
-                    local updated = collect_entries(chat)
+                    local updated = collect_entries(chat, cwd)
                     if not vim.deep_equal(entries, updated) then
                         entries = updated
                         picker.selection_strategy = 'follow'
@@ -268,7 +280,7 @@ function M.browse(chat)
 
                         selected_chat._title_pinned = true
                         selected_chat:set_title(title)
-                        M.browse(chat)
+                        M.browse(chat, cwd)
                     end)
                 end
 
