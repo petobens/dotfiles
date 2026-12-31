@@ -348,6 +348,8 @@ function M.browse(create_chat)
     require('telescope.pickers')
         .new({}, {
             prompt_title = 'Worktrees',
+            -- Resuming from another checkout would reuse the old removal guard
+            cache_picker = false,
             get_window_options = window_options,
             results_title = false,
             preview_title = false,
@@ -374,6 +376,30 @@ function M.browse(create_chat)
                         picker:refresh(make_finder(updated, root, picker:get_selection()))
                         load_stats(picker)
                     end
+                end
+
+                local function branches_match(selected)
+                    local updated = helpers.repo.worktrees(main)
+                    if not updated then
+                        return false
+                    end
+                    local current = vim.iter(updated):find(function(tree)
+                        return tree.path == selected.path
+                    end)
+                    -- Removal also uses the main branch to decide what to delete
+                    if
+                        current
+                        and current.branch == selected.branch
+                        and updated[1].branch == trees[1].branch
+                    then
+                        return true
+                    end
+                    refresh()
+                    vim.notify(
+                        'Worktrees changed. Check the selection and retry.',
+                        vim.log.levels.WARN
+                    )
+                    return false
                 end
 
                 local function choose(action)
@@ -449,7 +475,7 @@ function M.browse(create_chat)
                     if not branch or selection.value.path == main then
                         return vim.notify('Select a worktree branch to merge')
                     end
-                    if show_pending_merge() then
+                    if not branches_match(selection.value) or show_pending_merge() then
                         return
                     end
                     -- Disambiguate tags without putting refs/heads/ in the subject
@@ -497,6 +523,9 @@ function M.browse(create_chat)
                         if vim.fn.confirm(message, '&Cancel\n&Remove', 1) ~= 2 then
                             return
                         end
+                    end
+                    if not branches_match(selection.value) then
+                        return
                     end
                     -- Git refuses to remove worktrees with uncommitted changes
                     if git({ 'worktree', 'remove', path }, main) then

@@ -113,6 +113,7 @@ end
 local actions = require('telescope.actions')
 do
     local picker = select_feature()
+    assert(picker.cache_picker == false, 'resume would reuse the old checkout')
     local border = picker.prompt_border
     for _, height in ipairs({ 30, 50 }) do
         local row = api.nvim_win_get_position(picker.prompt_win)[1]
@@ -250,6 +251,14 @@ assert(vim.wait(1000, current_selected))
 picker:set_selection(picker:get_row(4))
 assert(picker:get_selection().value.path == other)
 local remove = vim.fn.maparg('<A-d>', 'i', false, true).callback
+git(other, 'switch', '-qc', 'replacement')
+remove()
+assert(vim.uv.fs_stat(other), 'removal ignored a branch switch')
+assert(git(main, 'branch', '--list', 'other') ~= '', 'deleted the previous branch')
+assert(vim.wait(1000, function()
+    local entry = picker:get_selection()
+    return entry and entry.value.branch == 'replacement'
+end))
 remove()
 assert(not vim.uv.fs_stat(other) and vim.wait(1000, current_selected))
 local confirm = vim.fn.confirm
@@ -270,6 +279,20 @@ assert(not vim.uv.fs_stat(current), 'explicit confirmation should allow removal'
 require('telescope.actions').close(prompt)
 vim.cmd.bdelete()
 api.nvim_set_current_buf(source)
+
+-- Another process can switch the merge target while the picker is open
+do
+    local target_picker = select_feature()
+    local head = git(main, 'rev-parse', 'HEAD')
+    git(main, 'switch', '-qc', 'unexpected')
+    vim.fn.maparg('<A-m>', 'i', false, true).callback()
+    assert(git(main, 'rev-parse', 'HEAD') == head, 'merged into a different branch')
+    assert(vim.wait(1000, function()
+        return target_picker.finder.results[1].value.branch == 'unexpected'
+    end))
+    actions.close(target_picker.prompt_bufnr)
+    git(main, 'switch', '-q', 'trunk')
+end
 
 -- Conflict resolution belongs to the main checkout even from a linked worktree
 -- A tag with the same name must not redirect the merge to the branch point
