@@ -172,8 +172,9 @@ function review.notify(message, level, loop)
     local prefix = 'Review: '
     if loop then
         prefix = string.format(
-            '[Chats %s↔%s] ',
+            '[Chats %s %s %s] ',
             state.get_chat_name(loop.implementer):gsub('^Chat ', ''),
+            M.review.pair_icon(loop.implementer),
             state.get_chat_name(loop.reviewer):gsub('^Chat ', '')
         )
     end
@@ -425,6 +426,10 @@ end
 function M.review.in_loop(chat)
     local loop = review.running[chat.bufnr]
     return loop ~= nil and not loop.opinion
+end
+
+function M.review.pair_icon(chat)
+    return M.review.in_loop(chat) and '󰓦' or '󰌹'
 end
 
 function M.review.progress(chat)

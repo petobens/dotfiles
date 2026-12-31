@@ -132,7 +132,9 @@ local function progress(chat)
         return ''
     end
     local number = state_helpers.get_chat_number(partner)
-    return vim.trim(review.progress(chat) .. ' ↔' .. number)
+    return vim.trim(
+        review.progress(chat) .. ' ' .. review.pair_icon(chat) .. ' ' .. number
+    )
 end
 
 local function elapsed(bufnr, status)
