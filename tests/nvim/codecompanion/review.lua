@@ -2,6 +2,7 @@ local Chat = require('codecompanion.interactions.chat')
 local adapters = require('codecompanion.adapters')
 local handler = require('codecompanion.interactions.chat.acp.handler')
 local parser = require('codecompanion.interactions.chat.parser')
+local utils = require('codecompanion.utils')
 
 local review = require('plugin-config.codecompanion.loops').review
 local state = require('plugin-config.codecompanion.helpers').state
@@ -104,18 +105,21 @@ local function messages()
     return vim.api.nvim_cmd({ cmd = 'messages' }, { output = true })
 end
 
+local function check_states(implementer, reviewer)
+    assert(state.get_turn_state(source.bufnr) == implementer, 'wrong implementer state')
+    assert(state.get_turn_state(partner.bufnr) == reviewer, 'wrong reviewer state')
+end
+
 local function finish(chat, text, status)
     assert(chat.current_request, 'expected a request for ' .. chat.adapter.name)
     chat.current_request = nil
     chat:add_message({ role = 'llm', content = text })
     chat:add_buf_message({ role = 'llm', content = text })
-    chat:ready_for_input()
-    chat:dispatch('on_completed', { status = status or 'success' })
-    local utils = require('codecompanion.utils')
     if status == 'cancelled' then
         utils.fire('ChatStopped', { bufnr = chat.bufnr })
     end
-    utils.fire('ChatDone', { bufnr = chat.bufnr })
+    chat.status = status or 'success'
+    chat:finish()
     -- Wait for the scheduled handoff before checking either chat
     local drained = false
     vim.schedule(function()
@@ -134,8 +138,15 @@ local summary = [[**Change ready**
 - Press `Alt+h` to see all shortcuts.]]
 
 review.toggle(source)
+check_states('waiting', 'running')
+utils.fire('ToolApprovalRequested', { bufnr = partner.bufnr })
+check_states('waiting', 'attention')
+utils.fire('ToolApprovalFinished', { bufnr = partner.bufnr, choice = 'approve' })
+check_states('waiting', 'running')
 finish(partner, 'Change ready')
+check_states('running', 'waiting')
 finish(source, 'I will check the feedback.' .. summary)
+check_states('ready', nil)
 assert(review.progress(source) == '', 'two approvals should end round one')
 local history = messages()
 assert(not history:find(' finished (Chat ', 1, true), 'unexpected turn notification')
@@ -151,6 +162,8 @@ assert(partner._review_partner == source.bufnr, 'clone took the original reviewe
 assert(not partner.current_request, 'clone submitted to the original reviewer')
 assert(clone._review_partner and clone._review_partner ~= partner.bufnr)
 review.toggle(clone)
+assert(state.get_turn_state(clone.bufnr) == nil)
+assert(state.get_turn_state(clone._review_partner) == 'running')
 
 -- Reconnect from the actual feedback prompt in either reopening order
 for _, reopened in ipairs({ partner, source }) do
@@ -177,11 +190,13 @@ for _ = 1, 4 do
     finish(source, 'Not ready')
 end
 assert(review.progress(source) == '', 'loop passed the four-round limit')
+check_states('stopped', nil)
 assert(not partner.current_request, 'loop requested a fifth review')
 
 local function expect_stop(reply, status)
     review.toggle(source)
     finish(partner, reply, status)
+    check_states('stopped', nil)
     assert(
         review.progress(source) == '' and review.progress(partner) == '',
         'loop still active'
@@ -193,6 +208,7 @@ expect_stop('')
 expect_stop('unclear')
 expect_stop(summary)
 expect_stop('Change ready', 'cancelled')
+expect_stop('', 'error')
 
 -- A manual submission takes priority even if the reviewer later approves
 review.toggle(source)
@@ -201,6 +217,7 @@ require('plugin-config.codecompanion.helpers').chat.submit_user_message(
     'New task'
 )
 assert(review.progress(source) == '', 'manual submission did not stop the review')
+check_states('running', 'running')
 vim.cmd.messages('clear')
 finish(source, 'Done')
 assert(messages():find(' finished (Chat ', 1, true), 'missing chat notification')
@@ -224,7 +241,36 @@ source.current_request = {}
 review.toggle(source)
 assert(review.progress(source) == 'Implementer')
 finish(source, '')
+check_states('stopped', nil)
 assert(not partner.current_request and review.progress(source) == '', 'empty review')
+
+local open_chats = require('plugin-config.codecompanion.pickers.open_chats')
+open_chats.next_actionable()
+assert(vim.api.nvim_get_current_buf() == source.bufnr)
+check_states(nil, nil)
+open_chats.open_partner()
+assert(vim.api.nvim_get_current_buf() == partner.bufnr)
+open_chats.open_partner()
+assert(vim.api.nvim_get_current_buf() == source.bufnr)
+
+-- The result is already read if the implementer is focused
+source.current_request = {}
+review.toggle(source)
+finish(source, 'Implemented')
+finish(partner, 'Change ready')
+finish(source, 'Change ready')
+check_states(nil, nil)
+
+-- Only background cancellations should draw the user back to a chat
+source.current_request = {}
+finish(source, '', 'cancelled')
+check_states(nil, nil)
+partner.current_request = {}
+finish(partner, '', 'cancelled')
+check_states(nil, 'stopped')
+source.current_request = {}
+finish(source, '', 'error')
+check_states('stopped', 'stopped')
 
 -- Check for reviewer drafts before waiting for the current turn to finish
 source.current_request = {}

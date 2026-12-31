@@ -109,15 +109,29 @@ local function make_preview(self, entry)
     end)
 end
 
+local function review_partner(chat)
+    local partner = chat
+        and chat._review_partner
+        and codecompanion.buf_get_chat(chat._review_partner)
+    if partner and partner._review_partner == chat.bufnr then
+        return registry.get(partner.bufnr)
+    end
+end
+
+function M.open_partner()
+    local partner = review_partner(codecompanion.buf_get_chat(0))
+    if partner then
+        return partner.open()
+    end
+    vim.notify('No paired review chat is open')
+end
+
 local function progress(chat)
-    if not chat or not chat._review_partner then
+    local partner = review_partner(chat)
+    if not partner then
         return ''
     end
-    local partner = codecompanion.buf_get_chat(chat._review_partner)
-    if not partner or partner._review_partner ~= chat.bufnr then
-        return ''
-    end
-    local number = state_helpers.get_chat_number(registry.get(partner.bufnr))
+    local number = state_helpers.get_chat_number(partner)
     return vim.trim(review.progress(chat) .. ' ↔' .. number)
 end
 
@@ -133,7 +147,7 @@ local function elapsed(bufnr, status)
     return string.format('%d:%02d', math.floor(seconds / 60), seconds % 60)
 end
 
-local priority = { attention = 1, stopped = 2 }
+local priority = { attention = 1, stopped = 2, ready = 3 }
 
 local function collect_entries(current_chat, cwd)
     local current_bufnr = current_chat and current_chat.bufnr
@@ -167,7 +181,7 @@ local function collect_entries(current_chat, cwd)
     end
 
     table.sort(entries, function(a, b)
-        local pa, pb = priority[a.status] or 3, priority[b.status] or 3
+        local pa, pb = priority[a.status] or 4, priority[b.status] or 4
         if pa ~= pb then
             return pa < pb
         end
@@ -178,6 +192,32 @@ local function collect_entries(current_chat, cwd)
     end)
 
     return entries
+end
+
+function M.next_actionable()
+    local current = vim.api.nvim_get_current_buf()
+    -- Cycle by buffer number within the highest priority group
+    local target
+    for _, entry in ipairs(collect_entries()) do
+        if not priority[entry.status] or (target and entry.status ~= target.status) then
+            break
+        end
+        if entry.bufnr > current then
+            target = entry
+            break
+        elseif entry.bufnr < current then
+            target = target or entry
+        end
+    end
+    if not target then
+        return vim.notify('No other chat needs attention')
+    end
+    target.open()
+    -- CodeCompanion can reuse a background float without focusing it
+    local win = vim.fn.bufwinid(target.bufnr)
+    if win ~= -1 then
+        vim.api.nvim_set_current_win(win)
+    end
 end
 
 function M.browse(chat, cwd, create_chat)

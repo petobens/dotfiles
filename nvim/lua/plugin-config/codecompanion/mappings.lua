@@ -283,6 +283,11 @@ local function setup_codecompanion_filetype_mappings(e)
         loops.review.opinion(codecompanion.buf_get_chat(bufnr))
     end, { buf = bufnr, desc = 'Ask the other agent to review the current chat' })
 
+    vim.keymap.set({ 'n', 'i' }, '<A-j>', open_chats.open_partner, {
+        buf = bufnr,
+        desc = 'Jump to paired review chat',
+    })
+
     vim.keymap.set('n', '<Leader>ys', yank_session_id, {
         buf = bufnr,
         desc = '[Y]ank [s]ession ID to clipboard',
@@ -433,6 +438,10 @@ local function setup_global_mappings()
         open_chats.browse(codecompanion.buf_get_chat(vim.api.nvim_get_current_buf()))
     end, {
         desc = '[C]hat [b]uffers: browse open CodeCompanion chats',
+    })
+
+    vim.keymap.set('n', '<Leader>cf', open_chats.next_actionable, {
+        desc = '[C]hat: [f]ocus next chat needing attention',
     })
 
     vim.keymap.set('n', '<Leader>gt', browse_worktrees, {

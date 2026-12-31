@@ -184,12 +184,30 @@ function review.info(loop, format, ...)
     review.notify(string.format(format, ...), vim.log.levels.INFO, loop)
 end
 
-function review.finish(loop, reason)
+local function refresh_review_titles()
+    vim.api.nvim_exec_autocmds('User', { pattern = 'CodeCompanionReviewStateChanged' })
+end
+
+function review.finish(loop, reason, interrupted)
     for _, chat in ipairs({ loop.implementer, loop.reviewer }) do
         review.running[chat.bufnr] = nil
+        if state.get_turn_state(chat.bufnr) == 'waiting' then
+            state.set_turn_state(chat.bufnr, nil)
+        end
         for event, callback in pairs(loop.callbacks) do
             chat:remove_callback(event, callback)
         end
+    end
+    if not loop.opinion then
+        local bufnr = loop.implementer.bufnr
+        if not interrupted and not loop.implementer.current_request then
+            if reason then
+                state.set_turn_state(bufnr, 'stopped')
+            elseif vim.api.nvim_get_current_buf() ~= bufnr then
+                state.set_turn_state(bufnr, 'ready')
+            end
+        end
+        refresh_review_titles()
     end
     if reason then
         review.notify(reason, nil, loop)
@@ -314,7 +332,7 @@ function review.start(implementer, opinion)
     -- Stop if either chat submits out of turn
     function loop.callbacks.on_submitted(chat)
         if chat ~= loop.waiting then
-            review.finish(loop, 'stopped, another request was submitted')
+            review.finish(loop, 'stopped, another request was submitted', true)
         elseif loop.count > 0 then
             local reviewing = chat == loop.reviewer
             review.info(
@@ -331,24 +349,31 @@ function review.start(implementer, opinion)
     function loop.callbacks.on_completed(chat, data)
         if chat ~= loop.waiting then
             return
-        elseif data.status ~= 'success' then
-            return review.finish(loop, 'stopped, a turn failed or was cancelled')
         end
         loop.waiting = nil
-        -- ACP processes events during restore. Let startup send the first review
+        local failure = data.status ~= 'success'
+            and 'stopped, a turn failed or was cancelled'
+        -- Restore can process an implementer reply before startup sends the first review
         if entry then
+            if failure then
+                review.finish(loop, failure)
+            end
             return
         end
         -- Let CodeCompanion finish this turn before sending the next message
         vim.schedule(function()
-            if review.running[chat.bufnr] == loop then
+            if review.running[chat.bufnr] ~= loop then
+                return
+            elseif failure then
+                review.finish(loop, failure)
+            else
                 review.advance(loop, chat)
             end
         end)
     end
 
     function loop.callbacks.on_closed()
-        review.finish(loop, 'stopped, a chat was closed')
+        review.finish(loop, 'stopped, a chat was closed', true)
     end
 
     -- Watch both chats so either one can stop the loop
@@ -357,6 +382,14 @@ function review.start(implementer, opinion)
         for event, callback in pairs(loop.callbacks) do
             chat:add_callback(event, callback)
         end
+    end
+
+    if not opinion then
+        if not is_busy then
+            state.set_turn_state(implementer.bufnr, 'waiting')
+        end
+        state.set_turn_state(partner.bufnr, 'waiting')
+        refresh_review_titles()
     end
 
     if entry then
@@ -420,7 +453,7 @@ end
 function M.review.toggle(chat)
     local loop = review.running[chat.bufnr]
     if loop then
-        return review.finish(loop, 'stopped, running turns will still finish')
+        return review.finish(loop, 'stopped, running turns will still finish', true)
     end
     review.start(chat)
 end

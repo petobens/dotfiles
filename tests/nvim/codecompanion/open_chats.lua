@@ -1,6 +1,8 @@
 local api = vim.api
 local actions = require('telescope.actions')
+local open_chats = require('plugin-config.codecompanion.pickers.open_chats')
 local registry = require('codecompanion.interactions.shared.registry')
+local state = require('plugin-config.codecompanion.helpers').state
 local opened
 
 local function chat(title)
@@ -18,7 +20,7 @@ vim.o.columns, vim.o.lines = 200, 50
 local source = chat('Fix session restore and review picker')
 local best = chat('Review')
 api.nvim_buf_set_lines(source, 0, -1, false, vim.tbl_map(tostring, vim.fn.range(1, 100)))
-require('plugin-config.codecompanion.pickers.open_chats').browse({ bufnr = source })
+open_chats.browse({ bufnr = source })
 local prompt = api.nvim_get_current_buf()
 local picker = require('telescope.actions.state').get_current_picker(prompt)
 local preview = picker.layout.preview.winid
@@ -34,7 +36,7 @@ assert(
 )
 api.nvim_win_set_cursor(preview, { 30, 0 })
 api.nvim_buf_set_lines(source, -1, -1, false, { 'new output' })
-require('plugin-config.codecompanion.helpers').state.set_turn_state(best, 'attention')
+state.set_turn_state(best, 'attention')
 assert(
     vim.wait(2000, function()
         return api.nvim_buf_line_count(api.nvim_win_get_buf(preview)) == 101
@@ -54,7 +56,25 @@ assert(
 actions.select_default(prompt)
 assert(opened == best, 'opened the wrong chat')
 
-for _, buf in ipairs({ source, best }) do
+local third = chat('Another review')
+local function jump(from, expected)
+    opened = nil
+    api.nvim_buf_call(from, open_chats.next_actionable)
+    assert(opened == expected, 'unexpected next chat')
+end
+
+state.set_turn_state(source, 'stopped')
+state.set_turn_state(third, 'ready')
+jump(third, best)
+jump(best, source)
+state.set_turn_state(source, 'running')
+jump(best, third)
+state.set_turn_state(source, 'attention')
+state.set_turn_state(third, 'attention')
+jump(best, third)
+jump(third, source)
+
+for _, buf in ipairs({ source, best, third }) do
     registry.remove(buf)
     api.nvim_buf_delete(buf, { force = true })
 end

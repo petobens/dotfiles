@@ -46,13 +46,13 @@ local function chat_title(chat)
     local counts, open_chat_count = state_helpers.get_turn_state_counts()
     local chat_count = '󰭹' .. state_helpers.superscript(open_chat_count)
     local statuses = {}
-    for _, state in ipairs({ 'attention', 'running', 'ready', 'stopped' }) do
+    for _, state in ipairs({ 'attention', 'running', 'waiting', 'ready', 'stopped' }) do
         if counts[state] then
             local prefix = statuses[1] and ' ' or ''
-            local state_icon = state_helpers.turn_states[state].icon
+            local status = state_helpers.turn_states[state]
             statuses[#statuses + 1] = {
-                prefix .. state_icon .. state_helpers.superscript(counts[state]),
-                'FloatTitle',
+                prefix .. status.icon .. state_helpers.superscript(counts[state]),
+                status.hl,
             }
         end
     end
@@ -148,7 +148,7 @@ local function refresh_all_chat_titles()
 end
 
 local function notify_chat_done(chat)
-    if not chat or review.in_loop(chat) then
+    if not chat then
         return
     end
 
@@ -347,6 +347,13 @@ function M.setup()
         end,
     })
 
+    vim.api.nvim_create_autocmd('User', {
+        group = group,
+        pattern = 'CodeCompanionReviewStateChanged',
+        desc = 'Refresh chat titles when a review starts or ends',
+        callback = refresh_all_chat_titles,
+    })
+
     -- Width-aware title truncation
     vim.api.nvim_create_autocmd('WinResized', {
         group = group,
@@ -534,14 +541,16 @@ function M.setup()
             end
 
             local chat = codecompanion.buf_get_chat(bufnr)
-            if e.match == 'CodeCompanionChatStopped' or (chat and chat._turn_failed) then
+            if chat and review.in_loop(chat) then
+                set_turn_state(bufnr, 'waiting')
+            elseif
+                e.match == 'CodeCompanionChatStopped' or (chat and chat._turn_failed)
+            then
                 set_turn_state(bufnr, 'stopped')
-            elseif get_turn_state(bufnr) == 'stopped' then
-                -- CodeCompanion can emit Done after Stopped
-                set_turn_state(bufnr, nil)
             elseif vim.api.nvim_get_current_buf() == bufnr then
                 set_turn_state(bufnr, nil)
-            else
+            elseif get_turn_state(bufnr) ~= 'stopped' then
+                -- Done can follow Stopped. Keep background cancellations visible
                 set_turn_state(bufnr, 'ready')
                 notify_chat_done(chat)
             end

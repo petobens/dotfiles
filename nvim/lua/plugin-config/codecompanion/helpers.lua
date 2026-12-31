@@ -87,8 +87,9 @@ end
 -- State
 -- Shared status vocabulary for window titles and picker rows
 M.state.turn_states = {
-    attention = { icon = '!', hl = 'DiagnosticWarn' },
+    attention = { icon = '', hl = 'DiagnosticWarn' },
     running = { icon = u.icons.running, hl = 'DiagnosticInfo' },
+    waiting = { icon = '', hl = 'Comment' },
     ready = { icon = '●', hl = 'DiagnosticOk' },
     stopped = { icon = '×', hl = 'DiagnosticError' },
     idle = { icon = ' ', hl = 'Comment' },

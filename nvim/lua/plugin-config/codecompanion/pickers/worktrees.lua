@@ -34,12 +34,14 @@ local function make_finder(trees, root, selected)
     local width = 0
     local rows, chats = {}, {}
     for _, tree in ipairs(trees) do
-        chats[tree.path] = ''
+        local highlights = {}
         if tree.path == root then
+            highlights[1] = { { 0, 1 }, 'DiagnosticOk' }
             table.insert(rows, 1, tree)
         else
             rows[#rows + 1] = tree
         end
+        chats[tree.path] = { text = '', highlights = highlights }
         tree.label = tree.branch or 'detached'
         width = math.max(width, vim.fn.strdisplaywidth(tree.label))
         tree.base = tree.head and 'HEAD' or '--cached'
@@ -47,21 +49,30 @@ local function make_finder(trees, root, selected)
             tree.main_head = trees[1].head
         end
     end
-    local chat_width = 0
+    local chat_width, max_width = 0, 12
     helpers.state.for_each_open_chat(function(chat)
-        local cwd = chat.opts.cwd
-        if chats[cwd] then
+        local column = chats[chat.opts.cwd]
+        if column then
             local state = helpers.state.get_turn_state(chat.bufnr) or 'idle'
-            local icon = helpers.state.turn_states[state].icon
+            local status = helpers.state.turn_states[state]
             local number = helpers.state.get_chat_number(chat)
-            chats[cwd] = chats[cwd] .. ' ' .. icon .. number
-            chat_width = math.max(chat_width, vim.fn.strdisplaywidth(chats[cwd]))
+            local prefix = column.text .. ' ' .. status.icon
+            -- Reserve the last cell for Telescope's ellipsis on truncated rows
+            if state ~= 'idle' and vim.fn.strdisplaywidth(prefix) < max_width then
+                local start = #column.text + 2 -- Active marker and space
+                table.insert(
+                    column.highlights,
+                    { { start, start + #status.icon }, status.hl }
+                )
+            end
+            column.text = prefix .. number
+            chat_width = math.max(chat_width, vim.fn.strdisplaywidth(column.text))
         end
     end)
     local display = require('telescope.pickers.entry_display').create({
         separator = '  ',
         items = {
-            { width = 1 + math.min(chat_width, 12) },
+            { width = 1 + math.min(chat_width, max_width) },
             { width = math.min(width, 30) },
             { width = 8 },
             { width = 9 },
@@ -83,13 +94,10 @@ local function make_finder(trees, root, selected)
             -- Telescope follows the selected entry by table identity across refreshes
             local entry = selected and selected.value.path == tree.path and selected or {}
             entry.value = tree
-            entry.ordinal = table.concat({ tree.label, chat, info, tree.path }, ' ')
+            entry.ordinal = table.concat({ tree.label, chat.text, info, tree.path }, ' ')
             entry.display = function()
-                return display({
-                    {
-                        (active and '*' or ' ') .. chat,
-                        active and 'DiagnosticOk' or 'Identifier',
-                    },
+                local line, highlights = display({
+                    (active and '*' or ' ') .. chat.text,
                     { tree.label, active and 'Title' or 'Normal' },
                     {
                         tree.state or '…',
@@ -104,6 +112,7 @@ local function make_finder(trees, root, selected)
                     { info, 'Identifier' },
                     { path, 'Comment' },
                 })
+                return line, vim.list_extend(highlights, chat.highlights)
             end
             return entry
         end,
