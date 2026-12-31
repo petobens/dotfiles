@@ -116,9 +116,16 @@ local function finish(chat, text, status)
     end))
 end
 
+local summary = [[**Change ready**
+
+### Summary of changes
+
+- In the worktree picker, press `Alt+n` to create a worktree.
+- Press `Alt+h` to see all shortcuts.]]
+
 review.toggle(source)
 finish(partner, 'Change ready')
-finish(source, '- Enter reuses a chat.\n- Alt+c starts a new one.\n\nChange ready')
+finish(source, 'I will check the feedback.' .. summary)
 assert(review.progress(source) == '', 'two approvals should end round one')
 local messages = vim.api.nvim_cmd({ cmd = 'messages' }, { output = true })
 assert(messages:find('Change ready', 1, true), 'missing approval')
@@ -145,10 +152,10 @@ finish(partner, 'Not ready')
 finish(source, 'Change ready')
 assert(review.progress(partner) == 'Reviewer 2.1', 'reviewer rejected the result')
 finish(partner, 'Change ready')
-finish(source, 'Not ready')
+finish(source, summary .. '\n\nFound a blocker.\n\nNot ready')
 assert(review.progress(partner) == 'Reviewer 3.1', 'fixes need another review')
 finish(partner, 'Change ready')
-finish(source, 'Change ready')
+finish(source, 'No further fixes needed.\n\nChange ready')
 assert(review.progress(source) == '')
 
 review.toggle(source)
@@ -171,6 +178,7 @@ end
 
 expect_stop('')
 expect_stop('unclear')
+expect_stop(summary)
 expect_stop('Change ready', 'cancelled')
 
 -- A manual submission takes priority even if the reviewer later approves

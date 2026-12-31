@@ -10,7 +10,9 @@ local M = {
 
 local verdict_format = 'If the session, latest reply or result is unavailable, stop '
     .. 'and explain why without a verdict. Otherwise, override any skill verdict '
-    .. 'format and end with `Change ready` or `Not ready` alone on the last line.'
+    .. 'format. '
+
+local last_line = 'end with `Change ready` or `Not ready` alone on the last line.'
 
 local requests = {
     opinion = 'Give a brief independent second opinion. Use `analyze-agent-sessions` '
@@ -30,7 +32,9 @@ local requests = {
         .. "for repository changes, including new files. Then read the session's "
         .. 'latest completed assistant reply. Separate optional suggestions from '
         .. 'material blockers. Approve only if no blockers remain. '
-        .. verdict_format,
+        .. verdict_format
+        .. 'In your review, '
+        .. last_line,
 
     -- feedback_reviewer_id() matches this opening and the finish-change reference
     implement = 'Round %d. You are the implementer in an iterative review loop. '
@@ -38,13 +42,17 @@ local requests = {
         .. 'assistant reply in session `%s`. Verify the feedback against the actual '
         .. 'result. Fix real issues within the original scope and permissions, then '
         .. 'validate using relevant tools and skills. Use `finish-change` only for '
-        .. 'repository changes. Do not commit. If you changed anything this round '
-        .. 'or blockers remain, use `Not ready`. If you and the reviewer both '
-        .. 'approve, summarize the full result in short, concrete bullets before '
-        .. 'the verdict. Cover the original work and review fixes, grouping related '
-        .. 'changes by their effect on the user. Otherwise, briefly report fixes '
-        .. 'or outstanding issues. '
-        .. verdict_format,
+        .. 'repository changes. Do not commit. '
+        .. verdict_format
+        .. 'If you changed anything this round or blockers remain, use `Not ready`. '
+        .. 'If you and the reviewer both approve, start with `**Change ready**` '
+        .. 'alone on the first line, then `### Summary of changes` and short bullets. '
+        .. 'Lead with the answer to the original request. Name the affected feature '
+        .. 'and give exact actions or shortcuts where useful. Fold review fixes into '
+        .. 'the relevant bullets. Mention material limitations, skip routine checks '
+        .. 'and review chatter, and do not repeat the verdict. '
+        .. 'In all other rounds, briefly report fixes or outstanding issues and '
+        .. last_line,
 }
 
 -- Chat helpers
@@ -234,7 +242,15 @@ function review.advance(loop, chat)
     end
 
     local verdict = reply:match('[^\n]*$'):lower():gsub('[*`.]', '')
+    -- ACP can join progress text directly to the final approval
     local is_ready = verdict == 'change ready'
+        or (
+            chat == loop.implementer
+            and loop.is_approved
+            and verdict ~= 'not ready'
+            and reply:lower():find('%*%*change ready%*%*%s+### summary of changes%s')
+                ~= nil
+        )
     if not is_ready and verdict ~= 'not ready' then
         return review.finish(loop, 'stopped, no clear verdict in the last reply')
     elseif chat == loop.reviewer then
