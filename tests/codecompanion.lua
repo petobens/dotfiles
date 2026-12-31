@@ -14,14 +14,18 @@ end
 vim.cmd.runtime('plugin/fugitive.vim')
 require('telescope').setup({ defaults = { history = false } })
 
+local ui = require('plugin-config.codecompanion.ui')
 -- Simulated requests must not snapshot the repository's review baseline
 require('codecompanion').setup({
+    display = { chat = ui.chat_display() },
     interactions = {
         code_review = { enabled = false },
-        chat = { roles = { llm = require('plugin-config.codecompanion.ui').llm_role } },
+        chat = { roles = { llm = ui.llm_role } },
     },
 })
 dofile('tests/codecompanion/open_chats.lua')
 dofile('tests/codecompanion/worktrees.lua')
+require('plugin-config.codecompanion.helpers').usage.refresh = function() end
+ui.setup()
 dofile('tests/codecompanion/review.lua')
 print('CodeCompanion tests passed')

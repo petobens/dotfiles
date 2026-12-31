@@ -194,8 +194,10 @@ function review.finish(loop, reason)
     if reason then
         review.notify(reason, nil, loop)
     elseif not loop.opinion then
-        local message =
-            string.format('Change ready (%s)', state.get_chat_name(loop.implementer))
+        local message = string.format(
+            'Loop ended — Change ready (%s)',
+            state.get_chat_name(loop.implementer)
+        )
         vim.api.nvim_echo({ { message, 'DiagnosticOk' } }, true)
     end
 end
@@ -384,6 +386,12 @@ function review.start(implementer, opinion)
     elseif not implementer.current_request then
         review.advance(loop, implementer)
     end
+end
+
+-- Standalone opinions share the review state but keep normal chat notifications
+function M.review.in_loop(chat)
+    local loop = review.running[chat.bufnr]
+    return loop ~= nil and not loop.opinion
 end
 
 function M.review.progress(chat)

@@ -4,6 +4,7 @@ local handler = require('codecompanion.interactions.chat.acp.handler')
 local parser = require('codecompanion.interactions.chat.parser')
 
 local review = require('plugin-config.codecompanion.loops').review
+local state = require('plugin-config.codecompanion.helpers').state
 
 -- Keep CodeCompanion's real replay, prompt parser and callbacks offline
 function Chat:_submit_acp()
@@ -99,6 +100,10 @@ assert(source._review_partner == partner.bufnr, 'restore did not reconnect the p
 source._acp_restored_messages = nil
 source.messages = { { role = 'llm', content = 'Implemented' } }
 
+local function messages()
+    return vim.api.nvim_cmd({ cmd = 'messages' }, { output = true })
+end
+
 local function finish(chat, text, status)
     assert(chat.current_request, 'expected a request for ' .. chat.adapter.name)
     chat.current_request = nil
@@ -106,6 +111,11 @@ local function finish(chat, text, status)
     chat:add_buf_message({ role = 'llm', content = text })
     chat:ready_for_input()
     chat:dispatch('on_completed', { status = status or 'success' })
+    local utils = require('codecompanion.utils')
+    if status == 'cancelled' then
+        utils.fire('ChatStopped', { bufnr = chat.bufnr })
+    end
+    utils.fire('ChatDone', { bufnr = chat.bufnr })
     -- Wait for the scheduled handoff before checking either chat
     local drained = false
     vim.schedule(function()
@@ -127,8 +137,11 @@ review.toggle(source)
 finish(partner, 'Change ready')
 finish(source, 'I will check the feedback.' .. summary)
 assert(review.progress(source) == '', 'two approvals should end round one')
-local messages = vim.api.nvim_cmd({ cmd = 'messages' }, { output = true })
-assert(messages:find('Change ready', 1, true), 'missing approval')
+local history = messages()
+assert(not history:find(' finished (Chat ', 1, true), 'unexpected turn notification')
+local approval = 'Loop ended — Change ready (' .. state.get_chat_name(source) .. ')'
+assert(history:find(approval, 1, true), 'missing approval for the implementer')
+assert(vim.fn.count(history, 'Loop ended') == 1, 'duplicate approval')
 
 -- Cloning a conversation copies the feedback prompt, including the reviewer ID
 local clone = new_chat('codex')
@@ -188,13 +201,19 @@ require('plugin-config.codecompanion.helpers').chat.submit_user_message(
     'New task'
 )
 assert(review.progress(source) == '', 'manual submission did not stop the review')
+vim.cmd.messages('clear')
 finish(source, 'Done')
+assert(messages():find(' finished (Chat ', 1, true), 'missing chat notification')
 finish(partner, 'Change ready')
 assert(not source.current_request, 'late approval restarted the review')
 
+local previous_window = vim.api.nvim_get_current_win()
 review.opinion(source)
+vim.api.nvim_set_current_win(previous_window)
 assert(review.progress(source) == 'Source' and review.progress(partner) == 'Opinion')
+vim.cmd.messages('clear')
 finish(partner, 'Change ready')
+assert(messages():find(' finished (Chat ', 1, true), 'missing opinion notification')
 assert(
     review.progress(source) == '' and not source.current_request,
     'opinion triggered edits'

@@ -6,6 +6,7 @@ local u = require('utils')
 local acp_helpers = require('plugin-config.codecompanion.helpers').acp
 local state_helpers = require('plugin-config.codecompanion.helpers').state
 local usage_helpers = require('plugin-config.codecompanion.helpers').usage
+local review = require('plugin-config.codecompanion.loops').review
 
 local M = {}
 
@@ -146,9 +147,8 @@ local function refresh_all_chat_titles()
     end)
 end
 
-local function notify_chat_done(bufnr)
-    local chat = codecompanion.buf_get_chat(bufnr)
-    if not chat then
+local function notify_chat_done(chat)
+    if not chat or review.in_loop(chat) then
         return
     end
 
@@ -543,7 +543,7 @@ function M.setup()
                 set_turn_state(bufnr, nil)
             else
                 set_turn_state(bufnr, 'ready')
-                notify_chat_done(bufnr)
+                notify_chat_done(chat)
             end
             refresh_all_chat_titles()
 
