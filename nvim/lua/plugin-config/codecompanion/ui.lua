@@ -52,7 +52,7 @@ local function chat_title(chat)
             local status = state_helpers.turn_states[state]
             statuses[#statuses + 1] = {
                 prefix .. status.icon .. state_helpers.superscript(counts[state]),
-                status.hl,
+                'FloatTitle',
             }
         end
     end
