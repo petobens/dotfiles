@@ -4,6 +4,7 @@ local u = require('utils')
 
 local M = {}
 
+-- Helpers
 local function interrupt(chat, id)
     local conn = chat.acp_connection
     local prompt = conn._active_prompt
@@ -55,6 +56,14 @@ local function interrupt(chat, id)
     chat:stop()
 end
 
+local function launch(adapter)
+    return function()
+        local dir = u.buffer_dir()
+        M.open_tmux(adapter, u.git_root(dir) or dir)
+    end
+end
+
+-- Public tmux functions
 function M.open_tmux(adapter, cwd, session_id, chat)
     if not vim.env.TMUX then
         return vim.notify('Run Neovim inside tmux first', vim.log.levels.WARN)
@@ -101,7 +110,7 @@ function M.open_chat(adapter, chat)
     M.open_tmux(adapter, chat.opts.cwd, id, chat)
 end
 
--- Helpers
+-- Mapping helpers
 local function explain_selection_with_cli()
     codecompanion.cli('Can you explain this code?', {
         focus = false,
@@ -159,14 +168,15 @@ end
 
 -- Mappings
 function M.setup_mappings(group)
-    -- Global
-    local function launch(adapter)
-        return function()
-            local dir = u.buffer_dir()
-            M.open_tmux(adapter, u.git_root(dir) or dir)
-        end
-    end
-    vim.keymap.set('n', '<A-1>', launch('codex'), { desc = 'Start Codex in tmux' })
+    -- Global mappings
+    vim.keymap.set('n', '<Leader>co', launch('codex'), {
+        desc = 'Start [Co]dex in tmux',
+    })
+
+    vim.keymap.set('n', '<Leader>cl', launch('claude_code'), {
+        desc = 'Start [Cl]aude in tmux',
+    })
+    -- Markdown and Fugitive use <Leader>cl for checklists and changelogs
     vim.keymap.set('n', '<A-2>', launch('claude_code'), { desc = 'Start Claude in tmux' })
 
     vim.keymap.set('n', '<Leader>ct', function()
