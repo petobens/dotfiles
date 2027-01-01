@@ -31,7 +31,14 @@ Arch Linux desktop configuration for Hyprland on Wayland.
   when a permanent test would offer little value.
 - Skip tests for cosmetic changes, simple settings and straightforward mappings.
 - Run the relevant tests from the repository root after changes.
-  - For session pruning or symlink installation, run `uvx pytest tests`.
+  - For session titles, session pruning or symlink installation, run
+    `uvx pytest tests`. If the sandbox makes uv's directories read-only, run:
+
+    ```bash
+    tmp=$(mktemp -d) &&
+        UV_CACHE_DIR="$tmp/uv" UV_TOOL_DIR="$tmp/uvtools" uvx pytest tests
+    ```
+
   - For focus-loss autosave, run `nvim --clean -l tests/nvim/autosave.lua`.
   - Run `nvim --clean -l tests/nvim/codecompanion.lua` for review loops, ACP
     session restoration and the session, open chat and worktree pickers.
