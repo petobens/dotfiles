@@ -130,10 +130,13 @@ def extract_claude(path: Path) -> list[tuple[str, str]]:
     """Return the user/assistant turns of a Claude Code session."""
     turns = []
     for d in _iter_jsonl(path, 2000):
-        t = d.get("type")
+        t, msg = d.get("type"), d.get("message")
+        queued = d.get("attachment") or {}
+        # Claude stores prompts sent while it is working as attachments
+        if queued.get("commandMode") == "prompt" and not queued.get("isMeta"):
+            t, msg = "user", {"content": queued.get("prompt")}
         if t not in ("user", "assistant"):
             continue
-        msg = d.get("message")
         if not isinstance(msg, dict):
             continue
         text = _text_from_content(msg.get("content"))
