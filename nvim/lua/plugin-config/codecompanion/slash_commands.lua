@@ -30,6 +30,19 @@ local function setup_qf_filetype_mappings(args)
     })
 end
 
+local function run_with_base_branch(prompt, command)
+    local head = vim.system(
+        { 'git', 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD' },
+        { text = true }
+    ):wait()
+    local default = vim.trim(head.stdout):match('^origin/(.+)') or 'main'
+    vim.ui.input({ prompt = prompt, default = default }, function(branch)
+        if branch and branch ~= '' then
+            chat_helpers.run_slash_command(command, { base_branch = vim.trim(branch) })
+        end
+    end)
+end
+
 local function setup_fugitive_filetype_mappings(args)
     vim.keymap.set('n', '<Leader>cc', function()
         chat_helpers.run_slash_command('conventional_commit')
@@ -39,16 +52,7 @@ local function setup_fugitive_filetype_mappings(args)
     })
 
     vim.keymap.set('n', '<Leader>bc', function()
-        vim.ui.input(
-            { prompt = 'Base branch for commit diff: ', default = 'main' },
-            function(branch)
-                if branch and branch ~= '' then
-                    chat_helpers.run_slash_command('conventional_commit', {
-                        base_branch = vim.trim(branch),
-                    })
-                end
-            end
-        )
+        run_with_base_branch('Base branch for commit diff: ', 'conventional_commit')
     end, {
         buf = args.buf,
         desc = '[B]ase-branch [c]onventional commit message',
@@ -62,16 +66,7 @@ local function setup_fugitive_filetype_mappings(args)
     })
 
     vim.keymap.set('n', '<Leader>br', function()
-        vim.ui.input(
-            { prompt = 'Base branch for diff: ', default = 'main' },
-            function(branch)
-                if branch and branch ~= '' then
-                    chat_helpers.run_slash_command('code_review', {
-                        base_branch = vim.trim(branch),
-                    })
-                end
-            end
-        )
+        run_with_base_branch('Base branch for diff: ', 'code_review')
     end, {
         buf = args.buf,
         desc = '[B]ase-branch code [r]eview',
