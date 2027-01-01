@@ -1,4 +1,3 @@
--- luacheck:ignore 631
 local utils = require('codecompanion.utils')
 local state_helpers = require('plugin-config.codecompanion.helpers').state
 local u = require('utils')
@@ -7,6 +6,7 @@ local M = {}
 
 local applied = false
 
+-- Notifications and adapter controls
 local function patch_attachment_notifications()
     local file = require('codecompanion.interactions.shared.slash_commands.file')
     local output = file.output
@@ -66,20 +66,23 @@ local function patch_tool_approval_notification()
     end
 end
 
+-- ACP connections and turns
 local function patch_acp_cwd()
-    -- Capture the invoking buffer's Git root when creating a chat and keep it on reopen
-    -- Keep directories per connection so overlapping requests cannot affect each other
     local Chat = require('codecompanion.interactions.chat')
     local new_chat = Chat.new
     Chat.new = function(args)
         if not args.cwd then
             local context = args.buffer_context or {}
             local path = context.buftype == '' and context.path or ''
+            if context.filetype == 'fugitive' then
+                path = vim.fn.FugitiveWorkTree(context.bufnr)
+            end
             args.cwd = u.git_root(path) or vim.uv.cwd()
         end
         return new_chat(args)
     end
 
+    -- Overlapping requests must keep their own working directories
     local Connection = require('codecompanion.acp')
     local new = Connection.new
     Connection.new = function(...)
@@ -216,6 +219,7 @@ local function patch_acp_turn_completion()
     end
 end
 
+-- Code review
 local function patch_review_comments()
     -- A stray .git directory makes CodeCompanion try to snapshot a non-repo
     local baseline = require('codecompanion.interactions.code_review.baseline')
@@ -245,6 +249,7 @@ local function patch_review_comments()
     end
 end
 
+-- Setup
 function M.apply()
     if applied then
         return

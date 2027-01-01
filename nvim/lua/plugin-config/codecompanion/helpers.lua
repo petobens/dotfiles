@@ -1,6 +1,7 @@
 local ACP = require('codecompanion.acp')
 local codecompanion = require('codecompanion')
 local config = require('codecompanion.config')
+local registry = require('codecompanion.interactions.shared.registry')
 local u = require('utils')
 
 local M = {
@@ -12,7 +13,20 @@ local M = {
     usage = {},
 }
 
--- Repo/filesystem
+-- Repository paths and Git
+-- Chat and Fugitive buffers can belong to a different worktree than Neovim's cwd
+function M.repo.current_dir()
+    local chat = codecompanion.buf_get_chat(0)
+    if chat and chat.opts.cwd then
+        return chat.opts.cwd
+    end
+    if vim.bo.filetype == 'fugitive' then
+        local tree = vim.fn.FugitiveWorkTree()
+        return tree ~= '' and tree or vim.fn.FugitiveGitDir()
+    end
+    return u.buffer_dir()
+end
+
 function M.repo.git_root_or_notify(path)
     local root = u.git_root(path)
     if root then
@@ -24,23 +38,6 @@ function M.repo.git_root_or_notify(path)
         vim.log.levels.ERROR
     )
     return nil
-end
-
-function M.repo.git_root_file(filename, path)
-    vim.validate('filename', filename, 'string')
-
-    local root = u.git_root(path)
-    if not root then
-        return nil
-    end
-
-    local filepath = vim.fs.joinpath(root, filename)
-    local stat = vim.uv.fs_stat(filepath)
-    if not stat or stat.type ~= 'file' then
-        return nil
-    end
-
-    return filepath
 end
 
 function M.repo.git(args, cwd)
@@ -84,8 +81,7 @@ function M.repo.worktrees(path)
     return trees, root
 end
 
--- State
--- Shared status vocabulary for window titles and picker rows
+-- Turn state shared by chat titles and picker rows
 M.state.turn_states = {
     attention = { icon = '', hl = 'DiagnosticWarn' },
     running = { icon = u.icons.running, hl = 'DiagnosticInfo' },
@@ -125,18 +121,7 @@ function M.state.superscript(number)
     return formatted
 end
 
-local function get_last_chat()
-    local ok, chat = pcall(codecompanion.last_chat)
-    if ok and chat then
-        return chat
-    end
-    return nil
-end
-
-local function get_or_create_chat()
-    return get_last_chat() or codecompanion.chat()
-end
-
+-- Chat names and numbers
 local function get_chat_ordinal(bufnr)
     for i, chat_bufnr in ipairs(_G.codecompanion_buffers or {}) do
         if chat_bufnr == bufnr then
@@ -147,24 +132,11 @@ end
 
 function M.state.get_chat_name(chat)
     local ordinal = get_chat_ordinal(chat.bufnr)
-    local label = ordinal and ('Chat ' .. ordinal) or nil
-
-    if not label then
-        pcall(function()
-            for _, entry in pairs(codecompanion.buf_get_chat()) do
-                if entry.chat == chat then
-                    label = entry.name
-                    break
-                end
-            end
-        end)
+    if ordinal then
+        return 'Chat ' .. ordinal
     end
-
-    if not label or label == '' then
-        label = 'Chat ' .. chat.bufnr
-    end
-
-    return label
+    local entry = registry.get(chat.bufnr)
+    return entry and entry.name ~= '' and entry.name or 'Chat ' .. chat.bufnr
 end
 
 function M.state.get_chat_label(chat)
@@ -177,13 +149,35 @@ function M.state.get_chat_label(chat)
     return label
 end
 
-function M.state.for_each_open_chat(callback)
-    local ok, chats = pcall(codecompanion.buf_get_chat)
-    if not ok or not chats then
-        return
+function M.state.get_chat_title(chat, entry)
+    local accepted_title = chat
+        and (
+            chat._acp_session_loaded
+            or chat._background_title_set
+            or chat._title_pinned
+            or (chat.opts and chat.opts.title and chat.opts.title ~= '')
+        )
+    if accepted_title and chat.title and chat.title ~= '' then
+        return chat.title
     end
 
-    for _, entry in pairs(chats) do
+    if entry and entry.name then
+        local ordinal = get_chat_ordinal(entry.bufnr)
+        return ordinal and ('Chat ' .. ordinal) or entry.name
+    end
+
+    return chat and M.state.get_chat_name(chat) or 'Chat'
+end
+
+function M.state.get_chat_number(entry)
+    local number = get_chat_ordinal(entry and entry.bufnr)
+        or (entry and entry.name or ''):match('Chat%s+(%d+)')
+    return number and ('#' .. number) or ('#' .. tostring(entry and entry.bufnr or '?'))
+end
+
+-- Open chats and conversation history
+function M.state.for_each_open_chat(callback)
+    for _, entry in ipairs(codecompanion.buf_get_chat()) do
         callback(entry.chat, entry)
     end
 end
@@ -201,30 +195,37 @@ function M.state.get_turn_state_counts()
     return counts, open_chat_count
 end
 
-function M.state.get_last_user_prompt(chat)
-    chat = chat or get_last_chat()
-    if not chat or type(chat.messages) ~= 'table' then
-        return nil
-    end
-
-    for i = #chat.messages, 1, -1 do
-        local msg = chat.messages[i]
+local function last_prompt(messages)
+    for i = #messages, 1, -1 do
+        local msg = messages[i]
         if
             msg.role == 'user'
             and not msg.context
             and not (msg.opts and msg.opts.visible == false)
+            and type(msg.content) == 'string'
         then
-            return msg.content
+            local text = vim.trim(msg.content)
+            if text ~= '' and text ~= '[Request interrupted by user]' then
+                return msg.content
+            end
         end
     end
+end
 
-    return nil
+function M.state.get_last_user_prompt(chat)
+    chat = chat or codecompanion.last_chat()
+    if chat then
+        -- ACP renders replayed turns without adding them to chat.messages
+        return last_prompt(chat.messages)
+            or last_prompt(chat._acp_restored_messages or {})
+    end
 end
 
 function M.state.get_cycle_count(chat)
     return (chat and chat.cycle) or 0
 end
 
+-- Model and effort labels
 function M.state.get_adapter_model(adapter)
     -- ACP model changes live on the connection, not the adapter defaults
     local model
@@ -284,32 +285,6 @@ function M.state.get_chat_model_label(chat)
     return M.state.format_model_label(adapter, model)
 end
 
-function M.state.get_chat_title(chat, entry)
-    local accepted_title = chat
-        and (
-            chat._acp_session_loaded
-            or chat._background_title_set
-            or chat._title_pinned
-            or (chat.opts and chat.opts.title and chat.opts.title ~= '')
-        )
-    if accepted_title and chat.title and chat.title ~= '' then
-        return chat.title
-    end
-
-    if entry and entry.name then
-        local ordinal = get_chat_ordinal(entry.bufnr)
-        return ordinal and ('Chat ' .. ordinal) or entry.name
-    end
-
-    return chat and M.state.get_chat_name(chat) or 'Chat'
-end
-
-function M.state.get_chat_number(entry)
-    local number = get_chat_ordinal(entry and entry.bufnr)
-        or (entry and entry.name or ''):match('Chat%s+(%d+)')
-    return number and ('#' .. number) or ('#' .. tostring(entry and entry.bufnr or '?'))
-end
-
 function M.state.get_adapter_effort(adapter)
     local effort = vim.tbl_get(adapter, 'defaults', 'effort')
 
@@ -349,6 +324,7 @@ function M.state.provider_icon(name)
     return '󰚩' -- md-robot
 end
 
+-- Context usage
 local function get_chat_context_window(chat)
     if type(chat) ~= 'table' then
         return nil
@@ -403,17 +379,13 @@ function M.state.format_context_usage(chat)
 end
 
 -- ACP agent config files
-local function read_json(path)
-    local ok, data = pcall(vim.json.decode, u.read_file(path) or '')
-    return ok and data or {}
-end
-
-local function read_toml_value(path, key)
-    return (u.read_file(path) or ''):match(key .. '%s*=%s*["\']([^"\']+)')
-end
-
 function M.acp.claude_config()
-    local settings = read_json(vim.env.HOME .. '/.claude/settings.json')
+    local text = u.read_file(vim.env.HOME .. '/.claude/settings.json')
+    local ok, settings =
+        pcall(vim.json.decode, text or '', { luanil = { object = true } })
+    if not ok or type(settings) ~= 'table' then
+        return {}
+    end
     return {
         model = settings.model,
         effort = settings.effortLevel,
@@ -422,13 +394,24 @@ function M.acp.claude_config()
 end
 
 function M.acp.codex_config()
-    local path = vim.env.HOME .. '/.codex/config.toml'
-    return {
-        model = read_toml_value(path, 'model'),
-        effort = read_toml_value(path, 'model_reasoning_effort'),
-    }
+    local text = u.read_file(vim.env.HOME .. '/.codex/config.toml') or ''
+    local settings = {}
+    -- Read only top-level strings so profile overrides stay local to their profile
+    for line in text:gmatch('[^\r\n]+') do
+        if line:match('^%s*%[') then
+            break
+        end
+        local key, value = line:match([[^%s*([%w_]+)%s*=%s*["']([^"']+)]])
+        if key == 'model' then
+            settings.model = value
+        elseif key == 'model_reasoning_effort' then
+            settings.effort = value
+        end
+    end
+    return settings
 end
 
+-- ACP steering
 -- Ignore late replies and timeouts for completed requests
 function M.acp.finish_steering(conn, id, result, err)
     local callback = conn._pending_callbacks[id]
@@ -624,7 +607,7 @@ function M.acp.toggle_plan_mode(chat)
     })
 end
 
--- Usage limits: shell out to the ai_session_usage script
+-- Usage limits
 local usage_cache = {}
 local usage_labels = { claude_code = 'Claude', codex = 'Codex' }
 local usage_flags = { claude_code = '--claude', codex = '--codex' }
@@ -643,9 +626,6 @@ function M.usage.get(name)
     return usage_cache[name]
 end
 
--- Cache usage for claude_code/codex, parsed from the script output; cb
--- re-renders the footer once data lands. Results are reused for USAGE_TTL
--- seconds per adapter
 function M.usage.refresh(name, cb)
     if not usage_labels[name] then
         return
@@ -674,7 +654,11 @@ function M.usage.refresh(name, cb)
     end)
 end
 
--- Chat
+-- Chat attachments
+local function get_or_create_chat()
+    return codecompanion.last_chat() or codecompanion.chat()
+end
+
 function M.chat.add_context(files)
     local chat = get_or_create_chat()
 
@@ -751,6 +735,7 @@ function M.chat.add_images(files)
     M.window.focus_or_toggle_chat({ startinsert = false })
 end
 
+-- Chat commands and messages
 function M.chat.run_slash_command(name, opts)
     opts = opts or {}
 
@@ -785,9 +770,12 @@ function M.window.try_focus_chat_float()
     for _, win_id in ipairs(vim.api.nvim_list_wins()) do
         local conf = vim.api.nvim_win_get_config(win_id)
         local bufnr = vim.api.nvim_win_get_buf(win_id)
-        local filetype = vim.bo[bufnr].filetype
-
-        if conf.focusable and conf.relative ~= '' and filetype == 'codecompanion' then
+        -- Options and Telescope previews share the chat filetype
+        if
+            conf.focusable
+            and conf.relative ~= ''
+            and codecompanion.buf_get_chat(bufnr)
+        then
             vim.api.nvim_set_current_win(win_id)
             return true
         end
@@ -803,18 +791,19 @@ function M.window.focus_or_toggle_chat(opts)
         return
     end
 
-    local startinsert
-    if opts.startinsert ~= nil then
-        startinsert = opts.startinsert
-    else
+    local startinsert = opts.startinsert
+    if startinsert == nil then
         startinsert = next(codecompanion.buf_get_chat()) == nil
     end
 
     codecompanion.toggle_chat()
 
     if startinsert then
+        local buf = vim.api.nvim_get_current_buf()
         vim.defer_fn(function()
-            vim.cmd.startinsert()
+            if vim.api.nvim_get_current_buf() == buf and vim.bo.modifiable then
+                vim.cmd.startinsert()
+            end
         end, 10)
     end
 end

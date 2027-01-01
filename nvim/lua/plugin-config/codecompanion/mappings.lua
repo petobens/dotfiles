@@ -400,24 +400,23 @@ local function show_ai_usage()
 end
 
 local function edit_repo_rules()
-    local git_root = repo_helpers.git_root_or_notify()
-    if not git_root then
+    local root = repo_helpers.git_root_or_notify(repo_helpers.current_dir())
+    if not root then
         return
     end
-
-    local file = repo_helpers.git_root_file('AGENTS.md', git_root)
-        or repo_helpers.git_root_file('CLAUDE.md', git_root)
-    if not file then
-        vim.notify(
-            'No AGENTS.md or CLAUDE.md found at the repository root',
-            vim.log.levels.WARN
-        )
-        return
+    for _, name in ipairs({ 'AGENTS.md', 'CLAUDE.md' }) do
+        local file = vim.fs.joinpath(root, name)
+        if vim.fn.filereadable(file) == 1 then
+            return u.split_open(vim.fn.fnameescape(file))
+        end
     end
-    u.split_open(file)
+    vim.notify(
+        'No AGENTS.md or CLAUDE.md found at the repository root',
+        vim.log.levels.WARN
+    )
 end
 
--- CodeCompanion global mappings
+-- Global mappings
 local function setup_global_mappings()
     -- AI rate limits
     vim.keymap.set('n', '<Leader>ai', show_ai_usage, {
@@ -506,7 +505,7 @@ local function setup_global_mappings()
     })
 end
 
--- Public setup
+-- Setup
 function M.setup(group)
     -- The Options popup shares the chat filetype but has no chat session
     vim.api.nvim_create_autocmd('User', {

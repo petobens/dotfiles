@@ -65,6 +65,10 @@ local function select_feature(create_chat)
     return picker
 end
 
+local commands = require('plugin-config.codecompanion.slash_commands')
+commands.setup_mappings(
+    api.nvim_create_augroup('test_worktree_commands', { clear = true })
+)
 for _, key in ipairs({ '<A-b>', '<A-s>' }) do
     local picker = select_feature()
     local preview = picker.layout.preview.winid
@@ -103,6 +107,20 @@ for _, key in ipairs({ '<A-b>', '<A-s>' }) do
         check_diff(0)
     else
         assert(vim.bo.filetype == 'fugitive')
+        -- The status buffer belongs to the linked checkout even when cwd is elsewhere
+        local helpers = require('plugin-config.codecompanion.helpers')
+        assert(helpers.repo.current_dir() == linked)
+        local run, request = helpers.chat.run_slash_command, helpers.chat.request_skill
+        local prompt
+        helpers.chat.run_slash_command = function(name, opts)
+            commands.build()[name].callback({}, opts)
+        end
+        helpers.chat.request_skill = function(_, _, text)
+            prompt = text
+        end
+        vim.fn.maparg('<Leader>cr', 'n', false, true).callback()
+        helpers.chat.run_slash_command, helpers.chat.request_skill = run, request
+        assert(prompt:find(linked, 1, true), prompt)
         assert(vim.fn.search('untracked', 'nw') > 0)
     end
     vim.cmd.close()

@@ -2,7 +2,6 @@ local cli = require('plugin-config.codecompanion.cli')
 local codecompanion = require('codecompanion')
 local helpers = require('plugin-config.codecompanion.helpers')
 local open_chats = require('plugin-config.codecompanion.pickers.open_chats')
-local u = require('utils')
 local git = helpers.repo.git
 
 local M = {}
@@ -358,10 +357,8 @@ end
 
 -- Picker setup
 function M.browse(create_chat)
-    -- In a chat, use the chat's directory instead of the chat buffer's name
     local chat = codecompanion.buf_get_chat(0)
-    local cwd = chat and chat.opts.cwd or u.buffer_dir()
-    local trees, root = helpers.repo.worktrees(cwd)
+    local trees, root = helpers.repo.worktrees(helpers.repo.current_dir())
     if not trees then
         return
     end

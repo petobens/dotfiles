@@ -1,5 +1,6 @@
 local codecompanion = require('codecompanion')
 local loops = require('plugin-config.codecompanion.loops')
+local repo = require('plugin-config.codecompanion.helpers').repo
 local u = require('utils')
 
 local M = {}
@@ -58,12 +59,12 @@ end
 
 local function launch(adapter)
     return function()
-        local dir = u.buffer_dir()
+        local dir = repo.current_dir()
         M.open_tmux(adapter, u.git_root(dir) or dir)
     end
 end
 
--- Public tmux functions
+-- Tmux sessions
 function M.open_tmux(adapter, cwd, session_id, chat)
     if not vim.env.TMUX then
         return vim.notify('Run Neovim inside tmux first', vim.log.levels.WARN)

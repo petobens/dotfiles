@@ -21,18 +21,32 @@ local function explain_selection()
     chat_helpers.run_slash_command('explain_code', { bufnr = bufnr, code = code })
 end
 
-local function run_with_base_branch(prompt, command)
-    local head = vim.system(
-        { 'git', 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD' },
-        { text = true }
-    ):wait()
-    local default = vim.trim(head.stdout):match('^origin/(.+)') or 'main'
-    vim.ui.input({ prompt = prompt, default = default }, function(branch)
-        branch = vim.trim(branch or '')
-        if branch ~= '' then
-            chat_helpers.run_slash_command(command, { base_branch = branch })
+local function fugitive_command(command, prompt)
+    return function()
+        -- Capture the checkout before opening a chat or prompting for a branch
+        local cwd = vim.fn.FugitiveWorkTree()
+        if cwd == '' then
+            return vim.notify('No Git worktree found', vim.log.levels.WARN)
         end
-    end)
+        if not prompt then
+            return chat_helpers.run_slash_command(command, { cwd = cwd })
+        end
+
+        local head = vim.system(
+            { 'git', '-C', cwd, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD' },
+            { text = true }
+        ):wait()
+        local default = vim.trim(head.stdout):match('^origin/(.+)') or 'main'
+        vim.ui.input({ prompt = prompt, default = default }, function(branch)
+            branch = vim.trim(branch or '')
+            if branch ~= '' then
+                chat_helpers.run_slash_command(
+                    command,
+                    { cwd = cwd, base_branch = branch }
+                )
+            end
+        end)
+    end
 end
 
 local function skill_input(skill, prompt, request)
@@ -47,7 +61,11 @@ local function skill_input(skill, prompt, request)
                 skill,
                 string.format('%s `%s`', request, input)
             )
-            vim.schedule(vim.cmd.stopinsert)
+            vim.schedule(function()
+                if vim.api.nvim_get_current_buf() == chat.bufnr then
+                    vim.cmd.stopinsert()
+                end
+            end)
         end)
     end
 end
@@ -75,40 +93,23 @@ local function setup_qf_filetype_mappings(args)
 end
 
 local function setup_fugitive_filetype_mappings(args)
-    vim.keymap.set('n', '<Leader>cc', function()
-        chat_helpers.run_slash_command('conventional_commit')
-    end, {
-        buf = args.buf,
-        desc = '[C]onventional [c]ommit message: generate',
-    })
+    local function map(keys, command, desc, prompt)
+        vim.keymap.set('n', '<Leader>' .. keys, fugitive_command(command, prompt), {
+            buf = args.buf,
+            desc = desc,
+        })
+    end
 
-    vim.keymap.set('n', '<Leader>bc', function()
-        run_with_base_branch('Base branch for commit diff: ', 'conventional_commit')
-    end, {
-        buf = args.buf,
-        desc = '[B]ase-branch [c]onventional commit message',
-    })
-
-    vim.keymap.set('n', '<Leader>cr', function()
-        chat_helpers.run_slash_command('code_review')
-    end, {
-        buf = args.buf,
-        desc = '[C]ode [r]eview: perform',
-    })
-
-    vim.keymap.set('n', '<Leader>br', function()
-        run_with_base_branch('Base branch for diff: ', 'code_review')
-    end, {
-        buf = args.buf,
-        desc = '[B]ase-branch code [r]eview',
-    })
-
-    vim.keymap.set('n', '<Leader>cl', function()
-        chat_helpers.run_slash_command('changelog')
-    end, {
-        buf = args.buf,
-        desc = '[C]hange[l]og since last release: generate',
-    })
+    map('cc', 'conventional_commit', '[C]onventional [c]ommit message: generate')
+    map(
+        'bc',
+        'conventional_commit',
+        '[B]ase-branch [c]onventional commit message',
+        'Base branch for commit diff: '
+    )
+    map('cr', 'code_review', '[C]ode [r]eview: perform')
+    map('br', 'code_review', '[B]ase-branch code [r]eview', 'Base branch for diff: ')
+    map('cl', 'changelog', '[C]hange[l]og since last release: generate')
 end
 
 -- Slash command definitions

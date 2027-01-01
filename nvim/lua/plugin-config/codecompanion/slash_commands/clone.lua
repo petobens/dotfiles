@@ -5,29 +5,30 @@ local function conversation(source)
         :filter(function(message)
             return type(message.content) == 'string'
                 and (message.role == 'user' or message.role == 'llm')
+                and not (message._meta and message._meta.clone_transcript)
         end)
         :totable()
 end
 
 function M.clone_chat(chat)
-    -- Restored ACP sessions leave chat.messages with only a system prompt, so
-    -- fall back to the structured messages the picker retained on restore
-    local messages = conversation(chat.messages)
-    if #messages == 0 then
-        messages = conversation(chat._acp_restored_messages)
-    end
+    -- ACP replays old turns in the buffer and stores only new turns in chat.messages
+    local messages = conversation(chat._acp_restored_messages)
+    vim.list_extend(messages, conversation(chat.messages))
 
     if #messages == 0 then
         return vim.notify('No messages to clone', vim.log.levels.WARN)
     end
 
     vim.ui.input({ prompt = 'Last N messages (blank for all): ' }, function(input)
-        local count = tonumber(input)
-        if input == nil or (input ~= '' and (not count or count < 1)) then
+        if input == nil then
             return
         end
-        messages =
-            vim.list_slice(messages, math.max(1, #messages - (count or #messages) + 1))
+        input = vim.trim(input)
+        local count = input == '' and #messages or tonumber(input)
+        if not count or count < 1 or count % 1 ~= 0 then
+            return vim.notify('Enter a positive whole number', vim.log.levels.WARN)
+        end
+        messages = vim.list_slice(messages, math.max(1, #messages - count + 1))
 
         local adapter_ui = require('codecompanion.adapters.ui')
         vim.ui.select(adapter_ui.get_adapters_list(chat.adapter.name), {
@@ -44,6 +45,7 @@ function M.clone_chat(chat)
                     message._meta.sent = true
                 end
             end
+            -- Send the transcript once to the new agent and skip it on future clones
             table.insert(cloned_messages, {
                 role = 'user',
                 content = 'Conversation cloned from another chat:\n\n'
@@ -53,7 +55,7 @@ function M.clone_chat(chat)
                         end)
                         :join('\n\n'),
                 opts = { visible = false },
-                _meta = { sent = false },
+                _meta = { sent = false, clone_transcript = true },
             })
             table.insert(cloned_messages, { role = 'user', content = '' })
 

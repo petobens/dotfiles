@@ -20,9 +20,7 @@ local function remove_agent_features()
 end
 
 function M.setup()
-    -- General config
     require('codecompanion').setup({
-        -- Adapters
         adapters = {
             http = {
                 openai_gpt_6_luna = adapters.openai_gpt_6_luna,
@@ -42,7 +40,6 @@ function M.setup()
                 codex = adapters.codex,
             },
         },
-        -- Display
         display = {
             chat = ui.chat_display(),
             action_palette = {
@@ -56,12 +53,9 @@ function M.setup()
                 threshold_for_chat = 15,
             },
         },
-        -- Interactions
         interactions = {
             inline = { adapter = 'openai_gpt_6_luna' },
-            -- Background
             background = background.build(adapters.openai_gpt_6_luna()),
-            -- Chat
             chat = {
                 adapter = 'codex',
                 sessions = {
@@ -74,15 +68,13 @@ function M.setup()
                 opts = {
                     goto_file_action = function(fname)
                         vim.cmd.wincmd('h')
-                        vim.cmd.edit(fname)
+                        vim.cmd.edit(vim.fn.fnameescape(fname))
                     end,
                 },
                 keymaps = mappings.chat_keymaps(),
                 slash_commands = slash_commands.build(),
             },
-            -- CLI
             cli = cli.build(),
-            -- Shared
             shared = {
                 editor_context = {
                     buffer = {
@@ -94,7 +86,6 @@ function M.setup()
                 keymaps = mappings.shared_keymaps(),
             },
         },
-        -- Prompt library
         prompt_library = prompt_library.build(),
         -- Disable rules since ACP agents load repository instructions themselves
         rules = {
@@ -103,7 +94,6 @@ function M.setup()
                 show_presets = false,
             },
         },
-        -- Skills
         skills = {
             opts = {
                 chat = {
@@ -116,7 +106,6 @@ function M.setup()
     -- ACP agents provide their own tools and MCP servers
     remove_agent_features()
 
-    -- UI specific
     ui.setup()
 
     -- Mappings
@@ -125,7 +114,6 @@ function M.setup()
     mappings.setup(group)
     slash_commands.setup_mappings(group)
 
-    -- Local CodeCompanion monkey patches
     monkeypatches.apply()
 end
 

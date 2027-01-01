@@ -16,8 +16,10 @@ local function diff_scope(opts)
     return 'the staged changes'
 end
 
-local function request_repo_skill(chat, skill, request)
-    local cwd = vim.bo.filetype == 'codecompanion' and chat.opts.cwd or vim.uv.cwd()
+local function request_repo_skill(chat, opts, skill, request)
+    local cwd = (opts and opts.cwd)
+        or (vim.bo.filetype == 'codecompanion' and chat.opts.cwd)
+        or vim.uv.cwd()
     local git_root = repo_helpers.git_root_or_notify(cwd)
     if not git_root then
         return
@@ -33,13 +35,14 @@ end
 function M.conventional_commit(chat, opts)
     request_repo_skill(
         chat,
+        opts,
         'write-commit-message',
         'generate a commit message for ' .. diff_scope(opts)
     )
 end
 
 function M.code_review(chat, opts)
-    request_repo_skill(chat, 'review-diff', 'review ' .. diff_scope(opts))
+    request_repo_skill(chat, opts, 'review-diff', 'review ' .. diff_scope(opts))
 end
 
 function M.changelog(chat, opts)
@@ -50,6 +53,7 @@ function M.changelog(chat, opts)
         or 'the commits since the last release'
     request_repo_skill(
         chat,
+        opts,
         'write-changelog',
         'generate a changelog entry for ' .. scope
     )

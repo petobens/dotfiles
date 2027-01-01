@@ -268,13 +268,19 @@ function M.setup()
             'CodeCompanionChatTitle',
             'CodeCompanionACPChatRestored',
             'CodeCompanionBackgroundTitleSet',
+            'CodeCompanionChatCleared',
             'CodeCompanionChatClosed',
         },
         desc = 'Refresh CodeCompanion chat windows',
         callback = function(e)
             local bufnr = e.data.bufnr
             local closed = e.match == 'CodeCompanionChatClosed'
-            if closed then
+            if closed or e.match == 'CodeCompanionChatCleared' then
+                local chat = codecompanion.buf_get_chat(bufnr)
+                if chat then
+                    chat._title_refresh = nil
+                    chat._acp_restored_messages = nil
+                end
                 clear_spinner(bufnr)
             end
             -- Wait for CodeCompanion to finish registering or removing the chat

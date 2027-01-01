@@ -57,10 +57,11 @@ function M.browse(on_select)
             sorter = conf.generic_sorter(opts),
             previewer = conf.file_previewer(opts),
             attach_mappings = function(prompt_bufnr)
+                local picker = action_state.get_current_picker(prompt_bufnr)
                 actions.select_default:replace(function()
-                    local entry = action_state.get_selected_entry()
-                    actions.close(prompt_bufnr)
+                    local entry = picker:get_selection()
                     if entry then
+                        actions.close(prompt_bufnr)
                         on_select(entry.value)
                     end
                 end)
@@ -72,7 +73,7 @@ end
 
 function M.open_file()
     M.browse(function(skill)
-        u.split_open(skill.path)
+        u.split_open(vim.fn.fnameescape(skill.path))
     end)
 end
 

@@ -5,8 +5,6 @@ local utils = require('codecompanion.utils')
 local M = {}
 
 local REFRESH_EVERY_N_TURNS = 3
-local baseline_turns = setmetatable({}, { __mode = 'k' })
-local pending = setmetatable({}, { __mode = 'k' })
 
 -- Mirror upstream: request a JSON title so native.on_done decodes a field
 -- instead of dumping the raw model reply as the title
@@ -33,36 +31,34 @@ function M.request(background, chat)
     if chat._title_pinned or not adapters.cached_openai_key() then
         return
     end
-    -- Supersede a request from an earlier turn that never completed (e.g. a
-    -- cancelled turn), otherwise a stuck flag blocks all future titles
-    if pending[chat] and pending[chat] >= cycle then
+    -- Clearing a chat restarts the cycle count and invalidates earlier requests
+    local state = chat._title_refresh or {}
+    chat._title_refresh = state
+    if state.pending and state.pending >= cycle then
         return
     end
 
-    -- A freshly loaded ACP session dispatches on_ready before
-    -- _acp_session_loaded is set, with an empty chat.messages; skip without
-    -- establishing the refresh baseline
+    -- A restored chat can be ready before ACP has replayed its messages
     local transcript = native.format_messages(chat.messages)
     if vim.trim(transcript) == '' then
         return
     end
 
-    if baseline_turns[chat] == nil then
+    if state.baseline == nil then
         -- Keep a restored session's title; replace titles pushed during a live
         -- ACP chat with one generated from the real conversation
-        baseline_turns[chat] = completed_turns - (chat._acp_session_loaded and 1 or 0)
+        state.baseline = completed_turns - (chat._acp_session_loaded and 1 or 0)
         if chat._acp_session_loaded and chat.title and chat.title ~= '' then
             return
         end
     else
-        -- Afterwards only refresh on the cadence, never on every turn
-        local turns_since_title = completed_turns - baseline_turns[chat]
+        local turns_since_title = completed_turns - state.baseline
         if turns_since_title <= 0 or turns_since_title % REFRESH_EVERY_N_TURNS ~= 0 then
             return
         end
     end
 
-    pending[chat] = cycle
+    state.pending = cycle
     background:ask({
         {
             role = 'system',
@@ -86,10 +82,10 @@ function M.request(background, chat)
         silent = true,
         structured_output = TITLE_SCHEMA,
         on_done = function(result)
-            if pending[chat] ~= cycle then
+            if chat._title_refresh ~= state or state.pending ~= cycle then
                 return
             end
-            pending[chat] = nil
+            state.pending = nil
             if chat._title_pinned then
                 return
             end
@@ -99,7 +95,7 @@ function M.request(background, chat)
             end
             chat._background_title_set = true
             chat:set_title(title)
-            baseline_turns[chat] = completed_turns
+            state.baseline = completed_turns
             utils.fire('BackgroundTitleSet', {
                 bufnr = chat.bufnr,
                 id = chat.id,
@@ -107,8 +103,8 @@ function M.request(background, chat)
             })
         end,
         on_error = function()
-            if pending[chat] == cycle then
-                pending[chat] = nil
+            if state.pending == cycle then
+                state.pending = nil
             end
         end,
     })
