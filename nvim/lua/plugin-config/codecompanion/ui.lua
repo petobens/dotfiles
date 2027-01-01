@@ -44,36 +44,23 @@ end
 local function chat_title(chat)
     -- Status counts cover every open chat, while the trailing title is local
     local counts, open_chat_count = state_helpers.get_turn_state_counts()
-    local chat_count = '󰭹' .. state_helpers.superscript(open_chat_count)
+    local prefix = '󰭹' .. state_helpers.superscript(open_chat_count)
     local statuses = {}
     for _, state in ipairs({ 'attention', 'running', 'waiting', 'ready', 'stopped' }) do
         if counts[state] then
-            local prefix = statuses[1] and ' ' or ''
-            local status = state_helpers.turn_states[state]
-            statuses[#statuses + 1] = {
-                prefix .. status.icon .. state_helpers.superscript(counts[state]),
-                'FloatTitle',
-            }
+            local icon = state_helpers.turn_states[state].icon
+            table.insert(statuses, icon .. state_helpers.superscript(counts[state]))
         end
     end
-
-    local title = { { chat_count, 'FloatTitle' } }
-    if statuses[1] then
-        title[#title + 1] = { ' (', 'FloatTitle' }
-        vim.list_extend(title, statuses)
-        title[#title + 1] = { ')', 'FloatTitle' }
+    if #statuses > 0 then
+        prefix = prefix .. ' (' .. table.concat(statuses, ' ') .. ')'
     end
 
+    prefix = prefix .. ' · '
     local width = vim.api.nvim_win_get_width(chat.ui.winnr) - 4
-    local left_width = 0
-    for _, chunk in ipairs(title) do
-        left_width = left_width + vim.fn.strdisplaywidth(chunk[1])
-    end
-    local chat_name =
-        truncate(state_helpers.get_chat_title(chat), math.max(1, width - left_width - 3))
-
-    title[#title + 1] = { ' · ' .. chat_name, 'FloatTitle' }
-    return title
+    local available = math.max(1, width - vim.fn.strdisplaywidth(prefix))
+    local name = truncate(state_helpers.get_chat_title(chat), available)
+    return { { prefix .. name, 'FloatTitle' } }
 end
 
 local function chat_footer(chat)
@@ -112,16 +99,8 @@ end
 
 -- Window refresh
 local function refresh_chat_footer(bufnr)
-    local ok, chat = pcall(function()
-        return codecompanion.buf_get_chat(bufnr)
-    end)
-    if not ok or not chat or not chat.ui or not chat.ui.winnr then
-        return
-    end
-    if
-        not vim.api.nvim_win_is_valid(chat.ui.winnr)
-        or vim.api.nvim_win_get_buf(chat.ui.winnr) ~= chat.bufnr
-    then
+    local chat = codecompanion.buf_get_chat(bufnr)
+    if not chat or not chat.ui:is_visible() then
         return
     end
     vim.api.nvim_win_set_config(chat.ui.winnr, {
@@ -132,18 +111,22 @@ end
 
 local function refresh_all_chat_titles()
     state_helpers.for_each_open_chat(function(chat)
-        if
-            chat
-            and chat.ui
-            and chat.ui.winnr
-            and vim.api.nvim_win_is_valid(chat.ui.winnr)
-            -- Hidden chats retain the window ID when another chat reuses it
-            and vim.api.nvim_win_get_buf(chat.ui.winnr) == chat.bufnr
-        then
+        -- Hidden chats can retain a window ID now used by another chat
+        if chat.ui:is_visible() then
             vim.api.nvim_win_set_config(chat.ui.winnr, {
                 title = chat_title(chat),
             })
         end
+    end)
+end
+
+local function refresh_chat_usage(bufnr)
+    local chat = codecompanion.buf_get_chat(bufnr)
+    if not chat or not chat.adapter then
+        return
+    end
+    usage_helpers.refresh(chat.adapter.name, function()
+        refresh_chat_footer(bufnr)
     end)
 end
 
@@ -160,55 +143,7 @@ local function notify_chat_done(chat)
     vim.api.nvim_echo({ { message, 'DiagnosticOk' } }, true)
 end
 
--- Fetch the usage limit for claude_code/codex chats and re-render the footer
-local function refresh_chat_usage(bufnr)
-    local ok, chat = pcall(function()
-        return codecompanion.buf_get_chat(bufnr)
-    end)
-    if not ok or not chat or not chat.adapter then
-        return
-    end
-    usage_helpers.refresh(chat.adapter.name, function()
-        refresh_chat_footer(bufnr)
-    end)
-end
-
-local function refresh_current_chat_window(e, attempt)
-    e = e or {}
-    attempt = attempt or 0
-
-    local ok, chat = pcall(function()
-        return codecompanion.buf_get_chat(vim.api.nvim_get_current_buf())
-    end)
-
-    if not ok or not chat or not chat.ui or not chat.ui.winnr then
-        -- Picker/restore events can arrive before the chat window is registered
-        if attempt < 2 then
-            -- Retry for up to 100 ms without blocking the UI
-            vim.defer_fn(function()
-                refresh_current_chat_window(e, attempt + 1)
-            end, 50)
-            return
-        end
-
-        if vim.bo.filetype == 'codecompanion' and e.data and e.data.title then
-            local win_id = vim.api.nvim_get_current_win()
-            local current = vim.api.nvim_win_get_config(win_id)
-            vim.api.nvim_win_set_config(win_id, {
-                title = current.title[1][1]:gsub('%b()', '(' .. e.data.title .. ')'),
-            })
-        end
-        return
-    end
-
-    vim.api.nvim_win_set_config(chat.ui.winnr, {
-        title = chat_title(chat),
-        footer = chat_footer(chat),
-        footer_pos = 'center',
-    })
-end
-
--- Role label formatter for the chat UI
+-- Chat display
 function M.llm_role(adapter)
     local adapter_name = adapter.formatted_name or adapter.name or 'unknown'
     local model = state_helpers.get_adapter_model(adapter) or 'unknown'
@@ -222,6 +157,27 @@ function M.llm_role(adapter)
         model,
         os.date('%Y-%m-%d %H:%M:%S')
     )
+end
+
+function M.chat_display()
+    return {
+        intro_message = '',
+        title = { position = false },
+        input = { layout = 'buffer' },
+        icons = {
+            sync_all = ' ',
+            sync_diff = ' ',
+        },
+        window = {
+            layout = 'float',
+            border = 'rounded',
+            height = vim.o.lines - 5,
+            width = 0.461,
+            relative = 'editor',
+            col = vim.o.columns,
+            row = 1,
+        },
+    }
 end
 
 -- Spinner
@@ -292,28 +248,6 @@ local function start_spinner(bufnr)
     )
 end
 
--- Chat display
-function M.chat_display()
-    return {
-        intro_message = '',
-        title = { position = false },
-        input = { layout = 'buffer' },
-        icons = {
-            sync_all = ' ',
-            sync_diff = ' ',
-        },
-        window = {
-            layout = 'float',
-            border = 'rounded',
-            height = vim.o.lines - 5,
-            width = 0.461,
-            relative = 'editor',
-            col = vim.o.columns,
-            row = 1,
-        },
-    }
-end
-
 -- Setup
 function M.setup()
     -- Re-sourcing replaces handlers instead of registering duplicates
@@ -338,12 +272,18 @@ function M.setup()
         },
         desc = 'Refresh CodeCompanion chat windows',
         callback = function(e)
-            vim.defer_fn(function()
-                if e.match ~= 'CodeCompanionChatClosed' then
-                    refresh_current_chat_window(e)
+            local bufnr = e.data.bufnr
+            local closed = e.match == 'CodeCompanionChatClosed'
+            if closed then
+                clear_spinner(bufnr)
+            end
+            -- Wait for CodeCompanion to finish registering or removing the chat
+            vim.schedule(function()
+                if not closed then
+                    refresh_chat_footer(bufnr)
                 end
                 refresh_all_chat_titles()
-            end, 1)
+            end)
         end,
     })
 
@@ -354,7 +294,6 @@ function M.setup()
         callback = refresh_all_chat_titles,
     })
 
-    -- Width-aware title truncation
     vim.api.nvim_create_autocmd('WinResized', {
         group = group,
         desc = 'Refresh CodeCompanion chat titles after resize',
@@ -464,7 +403,7 @@ function M.setup()
         end,
     })
 
-    -- Tool approval needs attention
+    -- Tool approvals and turn state
     vim.api.nvim_create_autocmd('User', {
         group = group,
         pattern = 'CodeCompanionToolApprovalRequested',
@@ -479,7 +418,6 @@ function M.setup()
         end,
     })
 
-    -- Resume the running state after an approval response
     vim.api.nvim_create_autocmd('User', {
         group = group,
         pattern = 'CodeCompanionToolApprovalFinished',
@@ -511,7 +449,6 @@ function M.setup()
         end,
     })
 
-    -- Start the turn state and buffer spinner
     vim.api.nvim_create_autocmd('User', {
         group = group,
         pattern = 'CodeCompanionChatSubmitted',
@@ -529,7 +466,6 @@ function M.setup()
         end,
     })
 
-    -- Finish the turn state and clear the spinner
     vim.api.nvim_create_autocmd('User', {
         group = group,
         pattern = { 'CodeCompanionChatDone', 'CodeCompanionChatStopped' },
@@ -554,11 +490,8 @@ function M.setup()
                 set_turn_state(bufnr, 'ready')
                 notify_chat_done(chat)
             end
+            clear_spinner(bufnr)
             refresh_all_chat_titles()
-
-            vim.defer_fn(function()
-                clear_spinner(bufnr)
-            end, 50)
         end,
     })
 
