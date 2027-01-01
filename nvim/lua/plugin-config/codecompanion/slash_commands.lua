@@ -21,15 +21,6 @@ local function explain_selection()
     chat_helpers.run_slash_command('explain_code', { bufnr = bufnr, code = code })
 end
 
-local function setup_qf_filetype_mappings(args)
-    vim.keymap.set('n', '<Leader>qf', function()
-        chat_helpers.run_slash_command('qfix')
-    end, {
-        buf = args.buf,
-        desc = '[Q]uick[f]ix diagnostics with CodeCompanion',
-    })
-end
-
 local function run_with_base_branch(prompt, command)
     local head = vim.system(
         { 'git', 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD' },
@@ -37,10 +28,50 @@ local function run_with_base_branch(prompt, command)
     ):wait()
     local default = vim.trim(head.stdout):match('^origin/(.+)') or 'main'
     vim.ui.input({ prompt = prompt, default = default }, function(branch)
-        if branch and branch ~= '' then
-            chat_helpers.run_slash_command(command, { base_branch = vim.trim(branch) })
+        branch = vim.trim(branch or '')
+        if branch ~= '' then
+            chat_helpers.run_slash_command(command, { base_branch = branch })
         end
     end)
+end
+
+local function skill_input(skill, prompt, request)
+    return function(chat)
+        vim.ui.input({ prompt = prompt }, function(input)
+            input = vim.trim(input or '')
+            if input == '' then
+                return
+            end
+            chat_helpers.request_skill(
+                chat,
+                skill,
+                string.format('%s `%s`', request, input)
+            )
+            vim.schedule(vim.cmd.stopinsert)
+        end)
+    end
+end
+
+-- Role commands submit the prompt directly, so they also need to attach
+-- its reference files, such as the sample memos used by /writer
+local function role_context_files(entry)
+    local files = {}
+    for _, ctx in ipairs(entry.context or {}) do
+        if ctx.type == 'file' then
+            vim.list_extend(files, type(ctx.path) == 'table' and ctx.path or { ctx.path })
+        end
+    end
+    return files
+end
+
+-- Filetype mappings
+local function setup_qf_filetype_mappings(args)
+    vim.keymap.set('n', '<Leader>qf', function()
+        chat_helpers.run_slash_command('qfix')
+    end, {
+        buf = args.buf,
+        desc = '[Q]uick[f]ix diagnostics with CodeCompanion',
+    })
 end
 
 local function setup_fugitive_filetype_mappings(args)
@@ -78,23 +109,6 @@ local function setup_fugitive_filetype_mappings(args)
         buf = args.buf,
         desc = '[C]hange[l]og since last release: generate',
     })
-end
-
-local function skill_input(skill, prompt, request)
-    return function(chat)
-        vim.ui.input({ prompt = prompt }, function(input)
-            input = vim.trim(input or '')
-            if input == '' then
-                return
-            end
-            chat_helpers.request_skill(
-                chat,
-                skill,
-                string.format('%s `%s`', request, input)
-            )
-            vim.schedule(vim.cmd.stopinsert)
-        end)
-    end
 end
 
 -- Slash command definitions
@@ -193,19 +207,8 @@ local slash_commands = {
     },
 }
 
--- Role slash commands generated from the prompt library. Unlike the built-in
--- prompt-library slash commands (which echo the prompt into the buffer and wait
--- for a manual submit), these inject the prompt invisibly and auto-submit
-local function role_context_files(entry)
-    local files = {}
-    for _, ctx in ipairs(entry.context or {}) do
-        if ctx.type == 'file' then
-            vim.list_extend(files, type(ctx.path) == 'table' and ctx.path or { ctx.path })
-        end
-    end
-    return files
-end
-
+-- Make each alias a slash command that starts the role immediately
+-- without pasting the full prompt into the chat buffer
 for _, entry in pairs(prompt_library.build()) do
     local alias = entry.opts and entry.opts.alias
     if alias then
@@ -229,7 +232,7 @@ function M.build()
     return slash_commands
 end
 
--- Mappings
+-- Mapping registration
 function M.setup_mappings(group)
     -- Global
     vim.keymap.set('x', '<Leader>ec', explain_selection, {
