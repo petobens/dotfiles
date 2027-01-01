@@ -1,7 +1,105 @@
 local codecompanion = require('codecompanion')
+local loops = require('plugin-config.codecompanion.loops')
 local u = require('utils')
 
 local M = {}
+
+local function interrupt(chat, id)
+    local conn = chat.acp_connection
+    local prompt = conn._active_prompt
+    local warn = vim.log.levels.WARN
+    -- A Codex /goal continuation can outlive the original prompt's response
+    if not prompt or not prompt._request_id or prompt._idle_timer then
+        return vim.notify('Wait for this turn to finish before resuming', warn)
+    end
+    if vim.system({ 'tmux', 'has-session' }):wait().code ~= 0 then
+        return vim.notify('Cannot reach tmux. The chat is still running.', warn)
+    end
+    local message = 'Stop this turn? The CLI will wait for your next instruction.'
+    if vim.fn.confirm(message, '&Cancel\n&Stop and resume in tmux', 1) ~= 2 then
+        return
+    end
+    if
+        chat.acp_connection ~= conn
+        or conn.session_id ~= id
+        or conn._active_prompt ~= prompt
+        or prompt._idle_timer
+    then
+        return vim.notify('The turn changed. Try again.', warn)
+    end
+    -- Chat:stop clears the local request immediately. Wait for the agent's reply
+    -- to the original prompt before opening another client on the same session.
+    local timer = vim.defer_fn(function()
+        vim.notify('Still waiting for the agent to stop. Retry the shortcut later.', warn)
+    end, 5000)
+    conn._tmux_pending = timer
+    conn._pending_callbacks[prompt._request_id] = function(reply)
+        conn._tmux_pending = nil
+        if timer:is_closing() then
+            return
+        end
+        timer:close()
+        local reason = reply and reply.stopReason
+        if reason ~= 'cancelled' and reason ~= 'end_turn' then
+            return vim.notify('Could not confirm that the agent stopped', warn)
+        end
+        if
+            vim.api.nvim_buf_is_valid(chat.bufnr)
+            and chat.acp_connection == conn
+            and conn.session_id == id
+            and not chat.current_request
+        then
+            M.open_tmux(conn.adapter.name, chat.opts.cwd, id)
+        end
+    end
+    chat:stop()
+end
+
+function M.open_tmux(adapter, cwd, session_id, chat)
+    if not vim.env.TMUX then
+        return vim.notify('Run Neovim inside tmux first', vim.log.levels.WARN)
+    end
+    if not cwd or vim.fn.isdirectory(cwd) == 0 then
+        return vim.notify('Missing agent directory: ' .. (cwd or ''), vim.log.levels.WARN)
+    end
+    local agent = M.build().agents[adapter]
+    if not agent then
+        return vim.notify('No CLI for ' .. adapter, vim.log.levels.WARN)
+    end
+    if chat and chat.acp_connection._tmux_pending then
+        return vim.notify('Waiting for the agent to stop', vim.log.levels.WARN)
+    end
+    if chat and chat.current_request then
+        return interrupt(chat, session_id)
+    end
+    -- Interactive Fish loads the GitHub token wrappers. Keep IDs out of shell code
+    local name = agent.cmd .. ':' .. vim.fs.basename(cwd)
+    local cmd = { 'tmux', 'new-window', '-n', name, '-c', cwd }
+    local run = agent.cmd .. ' $argv; or read -P "Agent failed. Press Enter to close "'
+    vim.list_extend(cmd, { 'fish', '-ic', run, '--' })
+    if session_id then
+        local resume = adapter == 'codex' and 'resume' or '--resume'
+        vim.list_extend(cmd, { resume, session_id })
+    end
+    local result = vim.system(cmd, { text = true }):wait()
+    if result.code ~= 0 then
+        vim.notify(vim.trim(result.stderr), vim.log.levels.ERROR)
+    end
+end
+
+function M.open_chat(adapter, chat)
+    if adapter ~= chat.adapter.name then
+        return M.open_tmux(adapter, chat.opts.cwd)
+    end
+    local id = chat.acp_connection and chat.acp_connection.session_id
+    if not id then
+        return vim.notify('No ACP session ID available', vim.log.levels.WARN)
+    end
+    if loops.review.in_loop(chat) then
+        return vim.notify('Finish or stop the review loop first', vim.log.levels.WARN)
+    end
+    M.open_tmux(adapter, chat.opts.cwd, id, chat)
+end
 
 -- Helpers
 local function explain_selection_with_cli()
@@ -62,6 +160,15 @@ end
 -- Mappings
 function M.setup_mappings(group)
     -- Global
+    local function launch(adapter)
+        return function()
+            local dir = u.buffer_dir()
+            M.open_tmux(adapter, u.git_root(dir) or dir)
+        end
+    end
+    vim.keymap.set('n', '<A-1>', launch('codex'), { desc = 'Start Codex in tmux' })
+    vim.keymap.set('n', '<A-2>', launch('claude_code'), { desc = 'Start Claude in tmux' })
+
     vim.keymap.set('n', '<Leader>ct', function()
         codecompanion.toggle_cli()
     end, {

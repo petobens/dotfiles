@@ -1,3 +1,4 @@
+local cli = require('plugin-config.codecompanion.cli')
 local codecompanion = require('codecompanion')
 local helpers = require('plugin-config.codecompanion.helpers')
 local open_chats = require('plugin-config.codecompanion.pickers.open_chats')
@@ -317,6 +318,8 @@ local function attach_help(picker, prompt_bufnr, map)
             'Ctrl+t  Browse files',
             'Alt+c   New chat',
             'Alt+r   Refresh worktrees',
+            'Alt+1   Codex in tmux',
+            'Alt+2   Claude in tmux',
             'Alt+m   Merge into main checkout',
             'Alt+s   Git status',
             'Alt+b   Branch diff',
@@ -329,8 +332,10 @@ local function attach_help(picker, prompt_bufnr, map)
             and vim.o.columns >= 62
         then
             width = 58
-            for i = 1, 5 do
-                lines[i] = string.format('%-26s%s', lines[i], table.remove(lines, 6))
+            local rows = #lines / 2
+            for i = 1, rows do
+                lines[i] =
+                    string.format('%-26s%s', lines[i], table.remove(lines, rows + 1))
             end
         end
         local buf = vim.api.nvim_create_buf(false, true)
@@ -449,6 +454,8 @@ function M.browse(create_chat)
                             open_chats.browse(chat, tree.path, create_chat)
                         elseif action == 'new_chat' then
                             create_chat(tree.path)
+                        elseif action == 'codex' or action == 'claude_code' then
+                            cli.open_tmux(action, tree.path)
                         else
                             open(tree, chat, action)
                         end
@@ -598,6 +605,8 @@ function M.browse(create_chat)
                 attach_help(picker, prompt_bufnr, map)
                 actions.select_default:replace(choose('chat'))
                 map('i', '<A-c>', choose('new_chat'))
+                map({ 'i', 'n' }, '<A-1>', choose('codex'))
+                map({ 'i', 'n' }, '<A-2>', choose('claude_code'))
                 map('i', '<A-s>', choose('status'))
                 map('i', '<A-b>', choose('diff'))
                 map('i', '<A-q>', choose('quickfix'))

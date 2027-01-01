@@ -1,6 +1,7 @@
 local codecompanion = require('codecompanion')
 local registry = require('codecompanion.interactions.shared.registry')
 
+local cli = require('plugin-config.codecompanion.cli')
 local helpers = require('plugin-config.codecompanion.helpers')
 local state_helpers = helpers.state
 local review = require('plugin-config.codecompanion.loops').review
@@ -263,8 +264,8 @@ function M.browse(chat, cwd, create_chat)
 
     pickers
         .new({}, {
-            prompt_title = cwd and 'Worktree chats (Alt+r rename)'
-                or 'Open CodeCompanion Chats (<A-r>:rename)',
+            prompt_title = (cwd and 'Worktree chats' or 'Open CodeCompanion Chats')
+                .. ' (tmux: Alt+1 Codex, Alt+2 Claude | Alt+r rename)',
             finder = finder(),
             on_complete = {
                 function(picker)
@@ -302,21 +303,25 @@ function M.browse(chat, cwd, create_chat)
                     end
                 end)
 
-                local function rename_chat()
-                    local sel = action_state.get_selected_entry()
-                    local selected_chat = sel
-                        and codecompanion.buf_get_chat(sel.value.bufnr)
-                    if not selected_chat then
-                        return
+                local function with_chat(action)
+                    return function()
+                        local sel = action_state.get_selected_entry()
+                        local selected = sel
+                            and codecompanion.buf_get_chat(sel.value.bufnr)
+                        if selected then
+                            actions.close(prompt_bufnr)
+                            action(selected, sel.value.title)
+                        end
                     end
-                    actions.close(prompt_bufnr)
+                end
 
+                local rename_chat = with_chat(function(selected_chat, previous)
                     vim.ui.input({
                         prompt = 'Chat title: ',
-                        default = sel.value.title,
+                        default = previous,
                     }, function(input)
                         local title = input and vim.trim(input)
-                        if not title or title == '' or title == sel.value.title then
+                        if not title or title == '' or title == previous then
                             return
                         end
 
@@ -324,8 +329,15 @@ function M.browse(chat, cwd, create_chat)
                         selected_chat:set_title(title)
                         M.browse(chat, cwd)
                     end)
-                end
+                end)
 
+                local function launch(adapter)
+                    return with_chat(function(selected)
+                        cli.open_chat(adapter, selected)
+                    end)
+                end
+                map({ 'i', 'n' }, '<A-1>', launch('codex'))
+                map({ 'i', 'n' }, '<A-2>', launch('claude_code'))
                 map('n', 'r', rename_chat)
                 map('i', '<A-r>', rename_chat)
                 return true

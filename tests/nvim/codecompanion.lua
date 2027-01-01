@@ -28,5 +28,6 @@ dofile('tests/nvim/codecompanion/worktrees.lua')
 dofile('tests/nvim/codecompanion/acp_sessions.lua')
 require('plugin-config.codecompanion.helpers').usage.refresh = function() end
 ui.setup()
+dofile('tests/nvim/codecompanion/tmux.lua')
 dofile('tests/nvim/codecompanion/review.lua')
 print('CodeCompanion tests passed')

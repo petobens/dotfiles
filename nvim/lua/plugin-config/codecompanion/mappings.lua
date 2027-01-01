@@ -6,6 +6,7 @@ local u = require('utils')
 local acp_sessions = require('plugin-config.codecompanion.pickers.acp_sessions')
 local acp_helpers = require('plugin-config.codecompanion.helpers').acp
 local chat_helpers = require('plugin-config.codecompanion.helpers').chat
+local cli = require('plugin-config.codecompanion.cli')
 local loops = require('plugin-config.codecompanion.loops')
 local open_chats = require('plugin-config.codecompanion.pickers.open_chats')
 local repo_helpers = require('plugin-config.codecompanion.helpers').repo
@@ -292,6 +293,14 @@ local function setup_codecompanion_filetype_mappings(e)
         buf = bufnr,
         desc = '[Y]ank [s]ession ID to clipboard',
     })
+
+    vim.keymap.set({ 'n', 'i' }, '<A-1>', function()
+        cli.open_chat('codex', codecompanion.buf_get_chat(bufnr))
+    end, { buf = bufnr, desc = 'Open Codex in tmux' })
+
+    vim.keymap.set({ 'n', 'i' }, '<A-2>', function()
+        cli.open_chat('claude_code', codecompanion.buf_get_chat(bufnr))
+    end, { buf = bufnr, desc = 'Open Claude in tmux' })
 
     vim.keymap.set({ 'n', 'i' }, '<A-s>', function()
         acp_sessions.browse(codecompanion.buf_get_chat(bufnr))

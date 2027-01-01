@@ -1,4 +1,5 @@
 local adapters = require('plugin-config.codecompanion.adapters')
+local cli = require('plugin-config.codecompanion.cli')
 local codecompanion = require('codecompanion')
 local registry = require('codecompanion.interactions.shared.registry')
 local utils = require('codecompanion.utils')
@@ -232,19 +233,34 @@ local function picker_mappings(chat, entries)
             )
         end
 
-        local function yank_session_id()
-            local selection = action_state.get_selected_entry()
-            if selection then
-                session_selected = true
-                actions.close(prompt_bufnr)
-                vim.fn.setreg('+', selection.value.session_id)
-            end
+        local function map_session(key, action)
+            map({ 'i', 'n' }, key, function()
+                local selection = action_state.get_selected_entry()
+                if selection then
+                    session_selected = true
+                    actions.close(prompt_bufnr)
+                    action(selection.value)
+                end
+            end)
         end
 
+        local function launch(adapter)
+            return function(entry)
+                local bufnr = open_session_map()[entry.session_id]
+                if bufnr then
+                    return cli.open_chat(adapter, codecompanion.buf_get_chat(bufnr))
+                end
+                local id = adapter == entry.adapter and entry.session_id or nil
+                cli.open_tmux(adapter, entry.cwd, id)
+            end
+        end
+        map_session('<A-1>', launch('codex'))
+        map_session('<A-2>', launch('claude_code'))
+        map_session('<C-y>', function(entry)
+            vim.fn.setreg('+', entry.session_id)
+        end)
         map('n', 'd', delete)
-        map('n', '<C-y>', yank_session_id)
         map('i', '<A-d>', delete)
-        map('i', '<C-y>', yank_session_id)
         return true
     end
 end
@@ -293,7 +309,8 @@ local function browse(chat)
 
     local picker = pickers.new({}, {
         prompt_title = string.format(
-            'ACP Sessions (%s current %s loaded | <C-y>:yank ID,<A-d>:delete)',
+            'ACP Sessions (%s current %s loaded | tmux: Alt+1 Codex, Alt+2 Claude'
+                .. ' | Ctrl+y yank ID, Alt+d delete)',
             ICONS.current,
             ICONS.loaded
         ),
