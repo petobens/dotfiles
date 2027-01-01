@@ -173,7 +173,10 @@ assert(#created == 1)
 actions.select_default(select_feature().prompt_bufnr)
 assert(api.nvim_get_current_buf() == created[1].bufnr, 'expected existing chat')
 created[1].ui:hide()
-select_feature(create_chat)
+
+-- Another picker can leave a different checkout in Telescope's global selection
+local selected = select_feature(create_chat)
+require('telescope.state').set_global_key('selected_entry', selected.manager:get_entry(1))
 vim.fn.maparg('<A-c>', 'i', false, true).callback()
 assert(#created == 2)
 actions.select_default(select_feature().prompt_bufnr)
@@ -263,10 +266,25 @@ api.nvim_set_current_buf(source)
 git(linked, 'commit', '--only', '--allow-empty', '-qm', 'after quickfix')
 expect_blocked(select_feature())
 
+-- Create can run before Telescope finishes filtering the latest input
+do
+    local branch
+    local input = vim.ui.input
+    vim.ui.input = function(opts, submit)
+        branch = opts.default
+        submit(nil)
+    end
+    select_feature():set_prompt('new/topic')
+    vim.fn.maparg('<A-n>', 'i', false, true).callback()
+    vim.ui.input = input
+    assert(branch == 'new/topic', 'new branch lost the last typed characters')
+end
+
 -- Removing another checkout selects the current one on refresh
 local current, other = tmp .. '/current', tmp .. '/other'
 git(main, 'worktree', 'add', '-qb', 'current', current)
 git(main, 'worktree', 'add', '-qb', 'other', other)
+git(main, 'commit', '--allow-empty', '-qm', 'advance')
 vim.cmd.edit(current .. '/base')
 worktrees.browse(error)
 local prompt = api.nvim_get_current_buf()
@@ -286,7 +304,18 @@ assert(vim.wait(1000, function()
     local entry = picker:get_selection()
     return entry and entry.value.branch == 'replacement'
 end))
+
+-- A fast-forward leaves the branch name unchanged
+git(other, 'merge', '--ff-only', 'trunk')
+local advanced = git(other, 'rev-parse', 'HEAD')
 remove()
+assert(vim.uv.fs_stat(other), 'removed a checkout that advanced')
+assert(vim.wait(1000, function()
+    local entry = picker:get_selection()
+    return entry and entry.value.head == advanced and entry.value.path == other
+end))
+remove()
+assert(git(main, 'branch', '--list', 'replacement') == '', 'kept a merged branch')
 assert(not vim.uv.fs_stat(other) and vim.wait(1000, current_selected))
 local confirm = vim.fn.confirm
 local asked = false

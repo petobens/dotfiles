@@ -11,7 +11,6 @@ local M = {}
 local reviewed = {}
 
 -- Git helpers
-
 local function revisions(tree, main)
     return { tree.branch, tree.head, main.branch, main.head }
 end
@@ -360,7 +359,7 @@ end
 -- Picker setup
 function M.browse(create_chat)
     -- In a chat, use the chat's directory instead of the chat buffer's name
-    local chat = codecompanion.buf_get_chat(vim.api.nvim_get_current_buf())
+    local chat = codecompanion.buf_get_chat(0)
     local cwd = chat and chat.opts.cwd or u.buffer_dir()
     local trees, root = helpers.repo.worktrees(cwd)
     if not trees then
@@ -369,6 +368,250 @@ function M.browse(create_chat)
     local main = trees[1].path
     local actions = require('telescope.actions')
     local action_state = require('telescope.actions.state')
+
+    local function attach_mappings(prompt_bufnr, map)
+        local picker = action_state.get_current_picker(prompt_bufnr)
+        load_stats(picker)
+
+        -- Refresh and selection
+        local function refresh()
+            local updated = helpers.repo.worktrees(main)
+            if updated then
+                trees = updated
+                picker.selection_strategy = 'follow'
+                picker:refresh(make_finder(trees, root, picker:get_selection()))
+                load_stats(picker)
+            end
+        end
+
+        -- Telescope's global selection can still point to another picker
+        local function selected_tree()
+            local row = picker:get_selection()
+            return row and row.value
+        end
+
+        -- A branch can advance without changing its name or checkout path
+        local function revisions_match(tree, merging)
+            local updated = helpers.repo.worktrees(main)
+            if not updated then
+                return false
+            end
+            local current = vim.iter(updated):find(function(item)
+                return item.path == tree.path
+            end)
+            local expected = revisions(tree, trees[1])
+            local review = merging and reviewed[tree.path]
+            local warning = 'Worktrees changed. Check the selection and retry.'
+            if merging and current and missing_checkout(current) then
+                warning = 'Missing checkout: ' .. tree.path
+            elseif
+                current
+                and vim.deep_equal(expected, revisions(current, updated[1]))
+                and (not review or vim.deep_equal(expected, review))
+            then
+                return true
+            elseif merging then
+                reviewed[tree.path] = nil
+                warning = 'Source or target changed. Review the diff before retrying.'
+            end
+            refresh()
+            vim.notify(warning, vim.log.levels.WARN)
+            return false
+        end
+
+        local function choose(action)
+            return function()
+                local tree = selected_tree()
+                if not tree then
+                    return
+                end
+                if missing_checkout(tree) then
+                    refresh()
+                    return vim.notify(
+                        'Missing checkout: ' .. tree.path,
+                        vim.log.levels.WARN
+                    )
+                end
+                if action == 'diff' or action == 'quickfix' then
+                    reviewed[tree.path] = revisions(tree, trees[1])
+                end
+                actions.close(prompt_bufnr)
+                if action == 'chat' then
+                    open_chats.browse(chat, tree.path, create_chat)
+                elseif action == 'new_chat' then
+                    create_chat(tree.path)
+                elseif action == 'codex' or action == 'claude_code' then
+                    cli.open_tmux(action, tree.path)
+                else
+                    open(tree, chat, action)
+                end
+            end
+        end
+
+        -- Worktree creation
+        local function create()
+            -- Telescope's last search can lag behind the text in the prompt
+            local typed = vim.trim(picker:_get_prompt())
+            actions.close(prompt_bufnr)
+            vim.ui.input(
+                { prompt = 'New worktree branch: ', default = typed },
+                function(branch)
+                    branch = vim.trim(branch or '')
+                    if branch == '' then
+                        return
+                    end
+                    -- Sibling directory, e.g. ~/repo-feat for branch feat
+                    local path = main .. '-' .. branch:gsub('/', '-')
+                    if git({ 'worktree', 'add', '-b', branch, path }, main) then
+                        create_chat(path)
+                    end
+                end
+            )
+        end
+
+        -- Merge into the main checkout
+        local function show_pending_merge(failure)
+            local status = git({ 'status', '--porcelain', '-uno' }, main)
+            if not status then
+                return true
+            end
+            local count = conflict_count(status)
+            -- MERGE_HEAD stays until the merge is committed or aborted
+            local head =
+                { 'git', '-C', main, 'rev-parse', '-q', '--verify', 'MERGE_HEAD' }
+            if count == 0 and vim.system(head):wait().code ~= 0 then
+                return false
+            end
+            actions.close(prompt_bufnr)
+            open(trees[1], chat, 'status')
+            local message = 'Finish or abort the pending merge in the main checkout'
+            if count > 0 then
+                local files = count == 1 and 'file' or 'files'
+                message = ('%d conflicted %s in the main checkout'):format(count, files)
+            elseif failure then
+                message = failure .. '\n' .. message
+            end
+            vim.notify(message, vim.log.levels.WARN)
+            return true
+        end
+
+        local function merge()
+            local tree = selected_tree()
+            local branch = tree and tree.branch
+            if not branch or not tree.head or tree.path == main then
+                return vim.notify('Select a worktree branch to merge')
+            end
+            if not revisions_match(tree, true) or show_pending_merge() then
+                return
+            end
+            local status = git({ 'status', '--porcelain', '-unormal' }, tree.path)
+            if not status then
+                return
+            end
+            if status ~= '' then
+                local warning = branch
+                    .. ' has uncommitted changes. They will be left behind.'
+                local choices = '&Cancel\n&Merge committed changes only'
+                if vim.fn.confirm(warning, choices, 1) ~= 2 then
+                    return
+                end
+            end
+            -- Either checkout can advance during status checks or confirmation
+            if not revisions_match(tree, true) then
+                return
+            end
+            reviewed[tree.path] = nil
+            local subject = "Merge branch '" .. branch .. "'"
+            local target = trees[1].branch
+            if target and target ~= 'master' then
+                subject = subject .. ' into ' .. target
+            end
+            local head = tree.head
+            local cmd = { 'git', '-C', main, 'merge', '--no-edit', '-m', subject, head }
+            local result = vim.system(cmd, { text = true }):wait()
+            -- Reload open buffers whose files the merge changed
+            vim.cmd.checktime()
+            if result.code == 0 then
+                vim.notify(branch .. '\n' .. vim.trim(result.stdout))
+            else
+                local failure = vim.trim(result.stdout .. result.stderr)
+                if show_pending_merge(failure) then
+                    return
+                end
+                vim.notify(failure, vim.log.levels.ERROR)
+            end
+            refresh()
+        end
+
+        -- Worktree and branch removal
+        local function remove()
+            local tree = selected_tree()
+            if not tree then
+                return
+            end
+            local path = tree.path
+            if path == main then
+                return vim.notify('The main checkout cannot be removed')
+            end
+            if path == root then
+                local message = 'Remove the current worktree?\n' .. path
+                if vim.fn.confirm(message, '&Cancel\n&Remove', 1) ~= 2 then
+                    return
+                end
+            end
+            if not revisions_match(tree) then
+                return
+            end
+            -- Let Git refuse dirty or locked worktrees
+            if not git({ 'worktree', 'remove', path }, main) then
+                return
+            end
+            reviewed[path] = nil
+            local message = 'Removed ' .. path
+            local branch = tree.branch
+            if branch and tree.head then
+                -- Git's -d may check the upstream. Check the main checkout instead
+                -- and keep the branch if it moved since the worktree was removed
+                local merged = git({
+                    'branch',
+                    '--list',
+                    '--merged',
+                    'HEAD',
+                    '--points-at',
+                    tree.head,
+                    branch,
+                }, main)
+                if merged and merged ~= '' and git({ 'branch', '-D', branch }, main) then
+                    message = message .. ' and branch ' .. branch
+                else
+                    message = message .. '; kept branch ' .. branch
+                end
+            end
+            vim.notify(message)
+            refresh()
+        end
+
+        -- Key mappings
+        attach_help(picker, prompt_bufnr, map)
+        actions.select_default:replace(choose('chat'))
+        map({ 'i', 'n' }, '<A-c>', choose('new_chat'))
+        map({ 'i', 'n' }, '<A-1>', choose('codex'))
+        map({ 'i', 'n' }, '<A-2>', choose('claude_code'))
+        map({ 'i', 'n' }, '<C-t>', choose('files'))
+        map('i', '<A-s>', choose('status'))
+        map('i', '<A-b>', choose('diff'))
+        map('i', '<A-q>', choose('quickfix'))
+        map('i', '<A-r>', refresh)
+        map('i', '<A-n>', create)
+        map('i', '<A-m>', merge)
+        map('i', '<A-d>', remove)
+        map('n', 's', choose('status'))
+        map('n', 'b', choose('diff'))
+        map('n', 'Q', choose('quickfix'))
+        map('n', 'r', refresh)
+        map('n', 'd', remove)
+        return true
+    end
 
     require('telescope.pickers')
         .new({}, {
@@ -388,242 +631,7 @@ function M.browse(create_chat)
                 end,
             },
             sorter = require('telescope.config').values.generic_sorter({}),
-            attach_mappings = function(prompt_bufnr, map)
-                local picker = action_state.get_current_picker(prompt_bufnr)
-                load_stats(picker)
-
-                -- Refresh and selection
-                local function refresh()
-                    local updated = helpers.repo.worktrees(main)
-                    if updated then
-                        trees = updated
-                        picker.selection_strategy = 'follow'
-                        picker:refresh(make_finder(updated, root, picker:get_selection()))
-                        load_stats(picker)
-                    end
-                end
-
-                local function branches_match(selected, merging)
-                    local updated = helpers.repo.worktrees(main)
-                    if not updated then
-                        return false
-                    end
-                    local current = vim.iter(updated):find(function(tree)
-                        return tree.path == selected.path
-                    end)
-                    local warning = 'Worktrees changed. Check the selection and retry.'
-                    if merging and current and missing_checkout(current) then
-                        warning = 'Missing checkout: ' .. selected.path
-                    elseif merging then
-                        local expected = revisions(selected, trees[1])
-                        local review = reviewed[selected.path]
-                        if
-                            current
-                            and vim.deep_equal(expected, revisions(current, updated[1]))
-                            and (not review or vim.deep_equal(expected, review))
-                        then
-                            return true
-                        end
-                        reviewed[selected.path] = nil
-                        warning =
-                            'Source or target changed. Review the diff before retrying.'
-                    elseif
-                        current
-                        and current.branch == selected.branch
-                        and updated[1].branch == trees[1].branch
-                    then
-                        return true
-                    end
-                    refresh()
-                    vim.notify(warning, vim.log.levels.WARN)
-                    return false
-                end
-
-                local function choose(action)
-                    return function()
-                        local selection = action_state.get_selected_entry()
-                        if not selection or selection.value.state == 'missing' then
-                            return
-                        end
-                        local tree = selection.value
-                        if action == 'diff' or action == 'quickfix' then
-                            reviewed[tree.path] = revisions(tree, trees[1])
-                        end
-                        actions.close(prompt_bufnr)
-                        if action == 'chat' then
-                            open_chats.browse(chat, tree.path, create_chat)
-                        elseif action == 'new_chat' then
-                            create_chat(tree.path)
-                        elseif action == 'codex' or action == 'claude_code' then
-                            cli.open_tmux(action, tree.path)
-                        else
-                            open(tree, chat, action)
-                        end
-                    end
-                end
-
-                -- Worktree actions
-                local function new()
-                    local typed = vim.trim(action_state.get_current_line())
-                    actions.close(prompt_bufnr)
-                    vim.ui.input(
-                        { prompt = 'New worktree branch: ', default = typed },
-                        function(branch)
-                            branch = vim.trim(branch or '')
-                            if branch == '' then
-                                return
-                            end
-                            -- Sibling directory, e.g. ~/repo-feat for branch feat
-                            local path = main .. '-' .. branch:gsub('/', '-')
-                            if git({ 'worktree', 'add', '-b', branch, path }, main) then
-                                create_chat(path)
-                            end
-                        end
-                    )
-                end
-
-                local function show_pending_merge(failure)
-                    local status = git({ 'status', '--porcelain', '-uno' }, main)
-                    if not status then
-                        return true
-                    end
-                    local count = conflict_count(status)
-                    -- MERGE_HEAD stays until the merge is committed or aborted
-                    local head =
-                        { 'git', '-C', main, 'rev-parse', '-q', '--verify', 'MERGE_HEAD' }
-                    if count == 0 and vim.system(head):wait().code ~= 0 then
-                        return false
-                    end
-                    actions.close(prompt_bufnr)
-                    open(trees[1], chat, 'status')
-                    local message =
-                        'Finish or abort the pending merge in the main checkout'
-                    if count > 0 then
-                        local files = count == 1 and 'file' or 'files'
-                        message = ('%d conflicted %s in the main checkout'):format(
-                            count,
-                            files
-                        )
-                    elseif failure then
-                        message = failure .. '\n' .. message
-                    end
-                    vim.notify(message, vim.log.levels.WARN)
-                    return true
-                end
-
-                local function merge()
-                    local selection = action_state.get_selected_entry()
-                    local branch = selection and selection.value.branch
-                    if
-                        not branch
-                        or not selection.value.head
-                        or selection.value.path == main
-                    then
-                        return vim.notify('Select a worktree branch to merge')
-                    end
-                    local tree = selection.value
-                    if not branches_match(tree, true) or show_pending_merge() then
-                        return
-                    end
-                    local status = git({ 'status', '--porcelain', '-unormal' }, tree.path)
-                    if not status then
-                        return
-                    end
-                    if status ~= '' then
-                        local warning = branch
-                            .. ' has uncommitted changes. They will be left behind.'
-                        local choices = '&Cancel\n&Merge committed changes only'
-                        if vim.fn.confirm(warning, choices, 1) ~= 2 then
-                            return
-                        end
-                    end
-                    -- Either checkout can advance during status checks or confirmation
-                    if not branches_match(tree, true) then
-                        return
-                    end
-                    reviewed[tree.path] = nil
-                    local subject = "Merge branch '" .. branch .. "'"
-                    local target = trees[1].branch
-                    if target and target ~= 'master' then
-                        subject = subject .. ' into ' .. target
-                    end
-                    local head = tree.head
-                    local cmd =
-                        { 'git', '-C', main, 'merge', '--no-edit', '-m', subject, head }
-                    local result = vim.system(cmd, { text = true }):wait()
-                    -- Reload open buffers whose files the merge changed
-                    vim.cmd.checktime()
-                    if result.code == 0 then
-                        vim.notify(branch .. '\n' .. vim.trim(result.stdout))
-                    else
-                        local failure = vim.trim(result.stdout .. result.stderr)
-                        if show_pending_merge(failure) then
-                            return
-                        end
-                        vim.notify(failure, vim.log.levels.ERROR)
-                    end
-                    refresh()
-                end
-
-                local function remove()
-                    local selection = action_state.get_selected_entry()
-                    local path = selection and selection.value.path
-                    if not path or path == main then
-                        return vim.notify('The main checkout cannot be removed')
-                    end
-                    if path == root then
-                        local message = 'Remove the current worktree?\n' .. path
-                        if vim.fn.confirm(message, '&Cancel\n&Remove', 1) ~= 2 then
-                            return
-                        end
-                    end
-                    if not branches_match(selection.value) then
-                        return
-                    end
-                    -- Git refuses to remove worktrees with uncommitted changes
-                    if git({ 'worktree', 'remove', path }, main) then
-                        reviewed[path] = nil
-                        -- `branch -d` would check a tracked upstream instead of the
-                        -- main checkout, so check the main checkout and force delete
-                        local branch = selection.value.branch
-                        local merged = branch
-                                and git(
-                                    { 'branch', '--list', '--merged', 'HEAD', branch },
-                                    main
-                                )
-                            or ''
-                        if merged ~= '' and git({ 'branch', '-D', branch }, main) then
-                            vim.notify('Removed ' .. path .. ' and branch ' .. branch)
-                        else
-                            vim.notify('Removed ' .. path .. '; unmerged branch kept')
-                        end
-                        refresh()
-                    end
-                end
-
-                -- Key mappings
-                attach_help(picker, prompt_bufnr, map)
-                actions.select_default:replace(choose('chat'))
-                map('i', '<A-c>', choose('new_chat'))
-                map({ 'i', 'n' }, '<A-1>', choose('codex'))
-                map({ 'i', 'n' }, '<A-2>', choose('claude_code'))
-                map('i', '<A-s>', choose('status'))
-                map('i', '<A-b>', choose('diff'))
-                map('i', '<A-q>', choose('quickfix'))
-                map('i', '<C-t>', choose('files'))
-                map('i', '<A-r>', refresh)
-                map('i', '<A-n>', new)
-                map('i', '<A-m>', merge)
-                map('i', '<A-d>', remove)
-                map('n', '<A-c>', choose('new_chat'))
-                map('n', 's', choose('status'))
-                map('n', 'b', choose('diff'))
-                map('n', 'Q', choose('quickfix'))
-                map('n', '<C-t>', choose('files'))
-                map('n', 'r', refresh)
-                map('n', 'd', remove)
-                return true
-            end,
+            attach_mappings = attach_mappings,
         })
         :find()
 end
