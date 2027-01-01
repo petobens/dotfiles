@@ -211,6 +211,30 @@ assert(
 )
 require('telescope.actions').close(api.nvim_get_current_buf())
 
+-- Check the earlier full diff before quickfix can replace its saved revisions
+local function expect_blocked(stale, reason)
+    local head = git(main, 'rev-parse', 'HEAD')
+    local confirm = vim.fn.confirm
+    vim.fn.confirm = function()
+        error('stale revisions must stop the merge before confirmation')
+    end
+    local notify, warning = vim.notify
+    vim.notify = function(message)
+        warning = message
+    end
+    vim.fn.maparg('<A-m>', 'i', false, true).callback()
+    vim.fn.confirm = confirm
+    vim.notify = notify
+    assert(
+        warning and warning:find(reason or 'Source or target changed', 1, true),
+        warning
+    )
+    assert(git(main, 'rev-parse', 'HEAD') == head, 'merged an unreviewed revision')
+    actions.close(stale.prompt_bufnr)
+end
+commit('after-full-diff')
+expect_blocked(select_feature())
+
 -- Git quotes non-ASCII paths by default, but quickfix needs the actual filename
 local accented = 'área pendiente.txt'
 vim.fn.writefile({ 'draft' }, linked .. '/' .. accented)
@@ -235,6 +259,9 @@ assert(paths[linked .. '/base'] and paths[linked .. '/' .. accented])
 assert(not vim.b[outside].git_dir or vim.b[outside].git_dir == '')
 vim.cmd.cclose()
 api.nvim_set_current_buf(source)
+
+git(linked, 'commit', '--only', '--allow-empty', '-qm', 'after quickfix')
+expect_blocked(select_feature())
 
 -- Removing another checkout selects the current one on refresh
 local current, other = tmp .. '/current', tmp .. '/other'
@@ -280,6 +307,18 @@ require('telescope.actions').close(prompt)
 vim.cmd.bdelete()
 api.nvim_set_current_buf(source)
 
+local stale_picker = select_feature()
+git(linked, 'commit', '--only', '--allow-empty', '-qm', 'while picker open')
+expect_blocked(stale_picker)
+
+-- Git still lists a checkout whose directory disappeared
+do
+    local missing = select_feature()
+    assert(vim.uv.fs_rename(linked, tmp .. '/moved'))
+    expect_blocked(missing, 'Missing checkout: ' .. linked)
+    assert(vim.uv.fs_rename(tmp .. '/moved', linked))
+end
+
 -- Another process can switch the merge target while the picker is open
 do
     local target_picker = select_feature()
@@ -293,6 +332,30 @@ do
     actions.close(target_picker.prompt_bufnr)
     git(main, 'switch', '-q', 'trunk')
 end
+
+-- An agent can commit while the confirmation is open
+vim.fn.confirm = function()
+    commit('during-confirmation')
+    return 2
+end
+local pending = select_feature()
+vim.fn.maparg('<A-m>', 'i', false, true).callback()
+assert(git(main, 'log', '-1', '--format=%s') == 'during-confirmation')
+actions.close(pending.prompt_bufnr)
+
+-- A dirty merge defaults to cancel
+local confirmations = 0
+vim.fn.confirm = function(message, choices, default)
+    assert(message:find('feature') and choices:find('committed changes only'))
+    assert(default == 1)
+    confirmations = confirmations + 1
+    return confirmations == 1 and default or 2
+end
+local cancelled = select_feature()
+local before = git(main, 'rev-parse', 'HEAD')
+vim.fn.maparg('<A-m>', 'i', false, true).callback()
+assert(confirmations == 1 and git(main, 'rev-parse', 'HEAD') == before)
+actions.close(cancelled.prompt_bufnr)
 
 -- Conflict resolution belongs to the main checkout even from a linked worktree
 -- A tag with the same name must not redirect the merge to the branch point
@@ -345,21 +408,19 @@ git(main, 'merge', '--abort')
 
 -- Merge only committed changes, even when the selected worktree is dirty
 git(main, 'revert', '--no-edit', 'HEAD')
-local warning = 'Uncommitted changes were not merged'
-local merged = merge_feature(true)
+merge_feature(true)
 assert(git(main, 'log', '-1', '--format=%s') == "Merge branch 'feature' into trunk")
 assert(git(main, 'show', 'HEAD:base') == 'committed')
-assert(merged:find(warning, 1, true), merged)
-local unchanged = merge_feature(true)
-assert(
-    not unchanged:find('Merged', 1, true) and unchanged:find(warning, 1, true),
-    unchanged
-)
+assert(not merge_feature(true):find('Merged', 1, true))
 git(linked, 'commit', '-qam', 'tracked edits')
-assert(merge_feature(true):find(warning, 1, true), 'untracked file left behind')
+local previous = confirmations
+merge_feature(true)
+assert(confirmations == previous + 1, 'untracked files need confirmation')
 git(linked, 'add', 'untracked', 'after-refresh')
 git(linked, 'commit', '-qm', 'remaining files')
-assert(not merge_feature(true):find(warning, 1, true))
+merge_feature(true)
+assert(confirmations == previous + 1, 'clean merge asked for confirmation')
+vim.fn.confirm = confirm
 vim.cmd.bdelete(linked .. '/base')
 api.nvim_set_current_buf(source)
 vim.cmd.bdelete()
