@@ -16,6 +16,9 @@ function handler.ensure_connection()
     return true
 end
 
+local path = vim.fn.tempname() .. ' session.jsonl'
+local saved_text = 'partial reply quoting Image path: /tmp/example.png'
+
 local function new_chat(name, interrupted_prompt)
     local chat = Chat.new({
         adapter = adapters.resolve(name),
@@ -47,8 +50,9 @@ local function new_chat(name, interrupted_prompt)
                 })
             end
             replay('user', 'summary', 'compaction summary')
-            replay('user', 'request', 'old request')
-            replay('agent', 'latest', 'partial reply')
+            local marker = 'Sharing the following file as context: '
+            replay('user', 'request', marker .. path .. '\nold request')
+            replay('agent', 'latest', saved_text)
             if interrupted_prompt then
                 replay('user', 'feedback', interrupted_prompt)
             end
@@ -71,27 +75,48 @@ local function saved_reply(id, timestamp)
     return vim.json.encode({
         type = 'assistant',
         timestamp = os.date('!%Y-%m-%dT%H:%M:%SZ', timestamp),
-        message = { id = id, content = 'partial reply' },
+        message = { id = id, content = saved_text },
     })
 end
 
-local path = vim.fn.tempname()
 local latest = os.time({ year = 2025, month = 4, day = 12, hour = 10 })
 vim.fn.writefile({
+    'null',
     saved_reply('first', latest - 86400),
     '{"type":"user","uuid":"summary","isCompactSummary":true}',
     saved_reply('latest', latest),
 }, path)
 local restore = require('plugin-config.codecompanion.pickers.acp_sessions.restore')
-restore.load(partner, {
+local entry = {
     adapter = 'claude_code',
     session_id = 'previous-review',
     path = path,
     cwd = vim.uv.cwd(),
-})
+}
+
+-- A successful connection can still land in a fresh session
+local draft = new_chat('claude_code')
+draft.acp_connection.load_session = function()
+    return true
+end
+restore.load(draft, entry)
+assert(not draft._acp_session_loaded, 'accepted a different session')
+
+-- Redirect new chat creation to the offline reviewer and preserve the draft
+vim.api.nvim_buf_set_lines(draft.bufnr, -1, -1, false, { 'unsent' })
+local create_chat = Chat.new
+Chat.new = function()
+    return partner
+end
+restore.load(draft, entry)
+Chat.new = create_chat
+assert(parser.messages(draft, draft.header_line).content == 'unsent')
+draft.acp_connection = nil
+draft:close()
 assert(partner._acp_session_loaded)
 local replay = table.concat(vim.api.nvim_buf_get_lines(partner.bufnr, 0, -1, false), '\n')
-assert(replay:find('partial reply'), 'missing replayed reply')
+assert(replay:find(saved_text, 1, true), 'changed an agent reply quoting an image marker')
+assert(#partner.context_items == 1 and partner.context_items[1].path == path)
 assert(not replay:find('compaction summary'), 'summary leaked')
 local date = os.date('%Y-%m-%d %H:%M:%S', latest)
 assert(replay:find(date, 1, true), 'wrong reply date')

@@ -11,37 +11,42 @@ local session_settings = {}
 local pruning = false
 local on_pruned
 
--- Helpers
-local function mtime(path)
-    local stat = vim.uv.fs_stat(path)
-    return stat and stat.mtime.sec or 0
-end
-
+-- Session files
 local function clean_title(title)
-    return title and vim.trim(title:gsub('%s+', ' ')) or nil
+    if type(title) == 'string' then
+        local text = vim.trim(title:gsub('%s+', ' '))
+        return text ~= '' and text or nil
+    end
 end
 
--- Session file helpers
+local function decode_record(line)
+    local ok, record = pcall(vim.json.decode, line, { luanil = { object = true } })
+    if ok and type(record) == 'table' then
+        return record
+    end
+end
+
 local function load_title_cache()
-    local ok, data = pcall(vim.json.decode, u.read_file(TITLE_CACHE) or '')
-    return (ok and type(data) == 'table') and data or {}
+    local data = decode_record(u.read_file(TITLE_CACHE) or '') or {}
+    local titles = {}
+    for key, entry in pairs(data) do
+        if type(entry) == 'table' then
+            titles[key] = clean_title(entry.title)
+        end
+    end
+    return titles
 end
 
-local function read_jsonl(path, max_lines, visit)
+function M.read_jsonl(path, max_lines, visit)
     local file = io.open(path, 'r')
     if not file then
         return
     end
     local count = 0
     for line in file:lines() do
-        local decoded_ok, decoded = pcall(vim.json.decode, line)
-        if decoded_ok then
-            count = count + 1
-            if visit(decoded) then
-                break
-            end
-        end
-        if count >= max_lines then
+        local record = decode_record(line)
+        count = count + 1
+        if (record and visit(record)) or (max_lines and count >= max_lines) then
             break
         end
     end
@@ -70,14 +75,12 @@ local function find_last_jsonl(path, kind, extract)
         end
 
         for i = #lines, 1, -1 do
-            local ok, decoded
             if lines[i]:find('"type"%s*:%s*"' .. kind .. '"') then
-                ok, decoded = pcall(vim.json.decode, lines[i])
-            end
-            local value = ok and extract(decoded)
-            if value then
-                file:close()
-                return value
+                local record = decode_record(lines[i])
+                if record and record.type == kind and extract(record) then
+                    file:close()
+                    return
+                end
             end
         end
     end
@@ -85,11 +88,15 @@ local function find_last_jsonl(path, kind, extract)
     file:close()
 end
 
-local function saved_session_values(adapter, path)
-    local stat = vim.uv.fs_stat(path)
-    if not stat then
-        return {}
+-- Claude stores effort on the turn in newer transcripts
+function M.claude_effort(record)
+    if type(record.perTurnEffort) == 'string' then
+        return record.perTurnEffort
     end
+    return type(record.effort) == 'string' and record.effort or nil
+end
+
+local function saved_session_values(adapter, path, stat)
     local cached = session_settings[path]
     if
         cached
@@ -103,14 +110,17 @@ local function saved_session_values(adapter, path)
     local values = {}
     local kind = adapter == 'codex' and 'turn_context' or 'assistant'
     find_last_jsonl(path, kind, function(d)
-        if adapter == 'codex' and d.type == 'turn_context' then
-            values.model = values.model or vim.tbl_get(d, 'payload', 'model')
-            values.effort = values.effort or vim.tbl_get(d, 'payload', 'effort')
-        elseif adapter == 'claude_code' and d.type == 'assistant' then
-            values.model = values.model or vim.tbl_get(d, 'message', 'model')
-            local effort = type(d.perTurnEffort) == 'string' and d.perTurnEffort
-                or d.effort
-            values.effort = values.effort or type(effort) == 'string' and effort or nil
+        local message = adapter == 'codex' and d.payload or d.message
+        if type(message) ~= 'table' then
+            return
+        end
+        if type(message.model) == 'string' then
+            values.model = values.model or message.model
+        end
+        if adapter == 'claude_code' then
+            values.effort = values.effort or M.claude_effort(d)
+        elseif type(message.effort) == 'string' then
+            values.effort = values.effort or message.effort
         end
         return values.model and values.effort
     end)
@@ -119,8 +129,26 @@ local function saved_session_values(adapter, path)
 end
 
 -- Adapter scanners
--- Claude Code stores one <sessionId>.jsonl per session under a per-cwd project
--- dir. The true cwd lives in the message lines
+local function add_session(entries, adapter, path, id, cwd, title)
+    local stat = vim.uv.fs_stat(path)
+    if not stat or type(cwd) ~= 'string' or cwd == '' then
+        return
+    end
+    local settings = saved_session_values(adapter, path, stat)
+    entries[#entries + 1] = {
+        adapter = adapter,
+        session_id = id,
+        cwd = cwd,
+        title = title,
+        updated_at = stat.mtime.sec,
+        size = stat.size,
+        path = path,
+        model = settings.model,
+        effort = settings.effort,
+    }
+end
+
+-- Claude's project directory encodes the path, so read the actual cwd from a message
 local function scan_claude_sessions(titles)
     local entries = {}
     local files =
@@ -129,31 +157,17 @@ local function scan_claude_sessions(titles)
         local session_id = vim.fn.fnamemodify(file, ':t:r')
         local cached = titles['claude_code:' .. session_id]
         local cwd, ai_title
-        read_jsonl(file, 500, function(d)
+        M.read_jsonl(file, 500, function(d)
             cwd = cwd or d.cwd
-            ai_title = d.aiTitle or ai_title
-            return cwd and cached and cached.title
+            ai_title = clean_title(d.aiTitle) or ai_title
+            return cwd and cached
         end)
-        if cwd then
-            local settings = saved_session_values('claude_code', file)
-            entries[#entries + 1] = {
-                adapter = 'claude_code',
-                session_id = session_id,
-                cwd = cwd,
-                title = clean_title((cached and cached.title) or ai_title),
-                updated_at = mtime(file),
-                size = (vim.uv.fs_stat(file) or {}).size or 0,
-                path = file,
-                model = settings.model,
-                effort = settings.effort,
-            }
-        end
+        add_session(entries, 'claude_code', file, session_id, cwd, cached or ai_title)
     end
     return entries
 end
 
--- Codex stores date-bucketed rollout-*.jsonl files. The first `session_meta`
--- line holds the id/cwd; the label comes from the title cache
+-- Codex stores the session ID and cwd in the first session_meta record
 local function scan_codex_sessions(titles)
     local entries = {}
     local files = vim.fn.glob(
@@ -163,27 +177,16 @@ local function scan_codex_sessions(titles)
     )
     for _, file in ipairs(files) do
         local meta
-        read_jsonl(file, 50, function(d)
-            if d.type == 'session_meta' then
+        M.read_jsonl(file, 50, function(d)
+            if d.type == 'session_meta' and type(d.payload) == 'table' then
                 meta = d.payload
                 return true
             end
         end)
         local is_subagent = meta and type(meta.source) == 'table' and meta.source.subagent
-        if meta and meta.id and meta.cwd and not is_subagent then
-            local cached = titles['codex:' .. meta.id]
-            local settings = saved_session_values('codex', file)
-            entries[#entries + 1] = {
-                adapter = 'codex',
-                session_id = meta.id,
-                cwd = meta.cwd,
-                title = clean_title(cached and cached.title),
-                updated_at = mtime(file),
-                size = (vim.uv.fs_stat(file) or {}).size or 0,
-                path = file,
-                model = settings.model,
-                effort = settings.effort,
-            }
+        if meta and type(meta.id) == 'string' and meta.id ~= '' and not is_subagent then
+            local title = titles['codex:' .. meta.id]
+            add_session(entries, 'codex', file, meta.id, meta.cwd, title)
         end
     end
     return entries
@@ -204,7 +207,7 @@ function M.list()
     local entries = scan_claude_sessions(titles)
     vim.list_extend(entries, scan_codex_sessions(titles))
     table.sort(entries, function(a, b)
-        return (a.updated_at or 0) > (b.updated_at or 0)
+        return a.updated_at > b.updated_at
     end)
     return entries
 end
@@ -213,13 +216,10 @@ function M.refresh_titles(entries)
     local titles = load_title_cache()
     local changed = false
     for _, entry in ipairs(entries) do
-        local cached = titles[entry.adapter .. ':' .. entry.session_id]
-        if cached and cached.title then
-            local title = clean_title(cached.title)
-            if title ~= entry.title then
-                entry.title = title
-                changed = true
-            end
+        local title = titles[entry.adapter .. ':' .. entry.session_id]
+        if title and title ~= entry.title then
+            entry.title = title
+            changed = true
         end
     end
     return changed
@@ -249,15 +249,15 @@ function M.ensure_periodic_prune()
                         vim.log.levels.INFO
                     )
                 end
+                local fd = io.open(stamp, 'w')
+                if fd then
+                    fd:write(tostring(os.time()))
+                    fd:close()
+                end
             else
                 utils.notify('Session prune failed', vim.log.levels.ERROR)
             end
 
-            local fd = io.open(stamp, 'w')
-            if fd then
-                fd:write(tostring(os.time()))
-                fd:close()
-            end
             if on_pruned then
                 local callback = on_pruned
                 on_pruned = nil

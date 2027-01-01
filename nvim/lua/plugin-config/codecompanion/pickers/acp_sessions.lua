@@ -130,17 +130,14 @@ local function make_finder(entries, previous)
             -- Telescope follows selections by entry identity across refreshes
             local entry = existing[e] or { value = e }
             entry.display = display
-            entry.ordinal = adapter_label(e.adapter)
-                .. ' '
-                .. (e.title or '')
-                .. ' '
-                .. (e.session_id or '')
-                .. ' '
-                .. (e.display_time or '')
-                .. ' '
-                .. (e.display_timestamp or '')
-                .. ' '
-                .. (e.cwd or '')
+            entry.ordinal = table.concat({
+                adapter_label(e.adapter),
+                e.title or '',
+                e.session_id,
+                e.display_time,
+                e.display_timestamp,
+                e.cwd or '',
+            }, ' ')
             return entry
         end,
     })
@@ -178,9 +175,11 @@ local function picker_mappings(chat, entries)
                 end
             end,
         })
+
+        -- Telescope's global selection can still belong to the previous picker
         local function selected_entries()
             local selections = current:get_multi_selection()
-            return #selections > 0 and selections or { action_state.get_selected_entry() }
+            return #selections > 0 and selections or { current:get_selection() }
         end
 
         local selection_hl =
@@ -199,24 +198,30 @@ local function picker_mappings(chat, entries)
 
         actions.select_default:replace(function()
             local selections = selected_entries()
+            if #selections == 0 then
+                return
+            end
             session_selected = true
             actions.close(prompt_bufnr)
             for _, selection in ipairs(selections) do
-                if selection then
-                    local bufnr = open_session_map()[selection.value.session_id]
-                    if bufnr then
-                        codecompanion.restore(bufnr)
-                    else
-                        restore.load(chat, selection.value)
-                    end
+                local entry = selection.value
+                local bufnr = open_session_map()[entry.session_id]
+                if bufnr then
+                    codecompanion.restore(bufnr)
+                else
+                    restore.load(chat, entry)
                 end
             end
         end)
 
         local function delete()
+            local selections = selected_entries()
+            if #selections == 0 then
+                return
+            end
             local deleted = {}
-            for _, selection in ipairs(selected_entries()) do
-                if selection and store.delete(selection.value.path) then
+            for _, selection in ipairs(selections) do
+                if store.delete(selection.value.path) then
                     deleted[selection.value] = true
                 end
             end
@@ -225,8 +230,13 @@ local function picker_mappings(chat, entries)
                     table.remove(entries, i)
                 end
             end
-            current:refresh(make_finder(entries), { reset_prompt = false })
             local n = vim.tbl_count(deleted)
+            if n > 0 then
+                current:refresh(
+                    make_finder(entries, current.finder),
+                    { reset_prompt = false }
+                )
+            end
             utils.notify(
                 string.format('Deleted %d session%s', n, n == 1 and '' or 's'),
                 n > 0 and vim.log.levels.INFO or vim.log.levels.WARN
@@ -235,7 +245,7 @@ local function picker_mappings(chat, entries)
 
         local function map_session(key, action)
             map({ 'i', 'n' }, key, function()
-                local selection = action_state.get_selected_entry()
+                local selection = current:get_selection()
                 if selection then
                     session_selected = true
                     actions.close(prompt_bufnr)

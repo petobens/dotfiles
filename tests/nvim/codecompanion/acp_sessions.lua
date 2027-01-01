@@ -48,6 +48,14 @@ vim.system, adapters.cached_openai_key = system, key
 
 local prompt = api.nvim_get_current_buf()
 local picker = require('telescope.actions.state').get_current_picker(prompt)
+-- Before the first result, Telescope can still point at another picker's file
+require('telescope.state').set_global_key(
+    'selected_entry',
+    { value = { path = 'stale' } }
+)
+vim.fn.maparg('<A-d>', 'i', false, true).callback()
+assert(#deleted == 0, 'deleted a stale selection')
+
 local function visible(text)
     local lines = api.nvim_buf_get_lines(picker.results_bufnr, 0, -1, false)
     return table.concat(lines, '\n'):find(text, 1, true) ~= nil
@@ -81,6 +89,7 @@ assert(vim.deep_equal(deleted, { 'old-a', 'old-b' }), 'wrong sessions deleted')
 assert(vim.wait(1000, function()
     return not visible('old-') and visible('other')
 end))
+assert(picker:get_selection() == selected, 'delete moved the cursor')
 require('telescope.actions').close(prompt)
 
 -- Resume must pick up changes made while closed and keep refreshing

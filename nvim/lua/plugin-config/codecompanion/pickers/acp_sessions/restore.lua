@@ -1,9 +1,11 @@
--- luacheck:ignore 631
 local ACP = require('codecompanion.acp')
 local chat_helpers = require('codecompanion.interactions.chat.helpers')
 local extract_text = require('codecompanion.acp.prompt_builder').extract_text
-local state_helpers = require('plugin-config.codecompanion.helpers').state
+local parser = require('codecompanion.interactions.chat.parser')
 local utils = require('codecompanion.utils')
+
+local state_helpers = require('plugin-config.codecompanion.helpers').state
+local store = require('plugin-config.codecompanion.pickers.acp_sessions.store')
 
 local M = {}
 
@@ -16,7 +18,10 @@ local function has_text_content(message)
         return false
     end
     return vim.iter(content):any(function(part)
-        return part.type == 'text' and part.text and part.text ~= ''
+        return type(part) == 'table'
+            and part.type == 'text'
+            and part.text
+            and part.text ~= ''
     end)
 end
 
@@ -180,96 +185,87 @@ local function restore_header_metadata(chat, headers, active_model)
     end
 end
 
--- Native transcript metadata
--- Read metadata omitted by ACP replay from the agent's native session file
-local function restored_session_metadata(entry, summary_ids)
-    local tokens, context_window
-    local model, effort
-    local headers = {}
-    local awaiting_agent = false
-    local ok, iter = pcall(io.lines, entry.path)
-    if not ok then
-        return nil, headers
+-- Codex also labels injected context as user messages. Older logs omit the kinds
+local function is_user_prompt(payload)
+    local kinds = vim.tbl_get(
+        payload,
+        'internal_chat_message_metadata_passthrough',
+        'content_item_kinds'
+    )
+    if type(kinds) ~= 'table' or #kinds == 0 then
+        return true
     end
-    for line in iter do
-        local decoded_ok, d = pcall(vim.json.decode, line)
-        if decoded_ok then
-            local role
-            if entry.adapter == 'codex' then
-                local payload = d.payload or {}
-                if d.type == 'turn_context' and type(payload.model) == 'string' then
-                    model = payload.model
-                    effort = type(payload.effort) == 'string' and payload.effort or nil
-                end
-                local total =
-                    vim.tbl_get(payload, 'info', 'last_token_usage', 'total_tokens')
-                if type(total) == 'number' then
-                    tokens = total
-                end
-                local size = vim.tbl_get(payload, 'info', 'model_context_window')
-                if type(size) == 'number' then
-                    context_window = size
-                end
-                if d.type == 'response_item' and payload.type == 'message' then
-                    role = ({ user = 'user', assistant = 'agent' })[payload.role]
-                    local kinds = vim.tbl_get(
-                        payload,
-                        'internal_chat_message_metadata_passthrough',
-                        'content_item_kinds'
-                    ) or {}
-                    if
-                        role == 'user'
-                        and #kinds > 0
-                        and not vim.iter(kinds):any(function(kind)
-                            return vim.startswith(kind, 'user.')
-                        end)
-                    then
-                        role = nil
-                    end
-                end
-            elseif entry.adapter == 'claude_code' then
-                local message = d.message or {}
-                if d.type == 'assistant' and type(message.model) == 'string' then
-                    model = message.model
-                    effort = type(d.effort) == 'string' and d.effort or nil
-                end
-                local usage = message.usage
-                if usage then
-                    tokens = (tonumber(usage.input_tokens) or 0)
-                        + (tonumber(usage.output_tokens) or 0)
-                        + (tonumber(usage.cache_read_input_tokens) or 0)
-                        + (tonumber(usage.cache_creation_input_tokens) or 0)
-                end
-                if d.isCompactSummary == true and type(d.uuid) == 'string' then
-                    summary_ids[d.uuid] = true
-                elseif d.type == 'assistant' and has_text_content(message) then
-                    -- Compacted sessions can replay only a suffix of the native history
-                    local id = type(message.id) == 'string'
-                            and message.id ~= ''
-                            and message.id
-                        or d.uuid
-                    if type(id) == 'string' and not headers[id] then
-                        headers[id] = {
-                            timestamp = d.timestamp,
-                            model = model,
-                            effort = effort,
-                        }
-                    end
+    return vim.iter(kinds):any(function(kind)
+        return type(kind) == 'string' and vim.startswith(kind, 'user.')
+    end)
+end
+
+-- ACP replay omits token usage, model settings and original reply timestamps
+local function session_metadata(entry)
+    local meta = { headers = {}, summary_ids = {} }
+    local awaiting_agent = false
+    store.read_jsonl(entry.path, nil, function(d)
+        if entry.adapter == 'codex' then
+            local payload = d.payload
+            if type(payload) ~= 'table' then
+                return
+            end
+            if d.type == 'turn_context' and type(payload.model) == 'string' then
+                meta.model = payload.model
+                meta.effort = type(payload.effort) == 'string' and payload.effort or nil
+            end
+            local total = vim.tbl_get(payload, 'info', 'last_token_usage', 'total_tokens')
+            if type(total) == 'number' then
+                meta.tokens = total
+            end
+            local size = vim.tbl_get(payload, 'info', 'model_context_window')
+            if type(size) == 'number' then
+                meta.context_window = size
+            end
+            if d.type == 'response_item' and payload.type == 'message' then
+                if payload.role == 'user' and is_user_prompt(payload) then
+                    awaiting_agent = true
+                elseif payload.role == 'assistant' and awaiting_agent then
+                    table.insert(meta.headers, {
+                        timestamp = d.timestamp,
+                        model = meta.model,
+                        effort = meta.effort,
+                    })
+                    awaiting_agent = false
                 end
             end
-            if role == 'user' then
-                awaiting_agent = true
-            elseif role == 'agent' and awaiting_agent then
-                table.insert(headers, {
-                    timestamp = d.timestamp,
-                    model = model,
-                    effort = effort,
-                })
-                awaiting_agent = false
+        elseif entry.adapter == 'claude_code' then
+            local message = type(d.message) == 'table' and d.message or {}
+            if d.type == 'assistant' and type(message.model) == 'string' then
+                meta.model = message.model
+                meta.effort = store.claude_effort(d)
+            end
+            local usage = message.usage
+            if type(usage) == 'table' then
+                meta.tokens = (tonumber(usage.input_tokens) or 0)
+                    + (tonumber(usage.output_tokens) or 0)
+                    + (tonumber(usage.cache_read_input_tokens) or 0)
+                    + (tonumber(usage.cache_creation_input_tokens) or 0)
+            end
+            if d.isCompactSummary == true and type(d.uuid) == 'string' then
+                meta.summary_ids[d.uuid] = true
+            elseif d.type == 'assistant' and has_text_content(message) then
+                -- Compacted sessions can replay only a suffix of the native history
+                local id = type(message.id) == 'string'
+                        and message.id ~= ''
+                        and message.id
+                    or d.uuid
+                if type(id) == 'string' and not meta.headers[id] then
+                    meta.headers[id] = {
+                        timestamp = d.timestamp,
+                        model = meta.model,
+                        effort = meta.effort,
+                    }
+                end
             end
         end
-    end
-    return tokens, headers, model, effort, context_window
+    end)
+    return meta
 end
 
 -- Restored context
@@ -280,10 +276,37 @@ local function restore_context(context, paths, icon, path)
     end
 end
 
+local function restore_file_markers(text, context, paths)
+    local marker = 'Sharing the following file as context: '
+    -- A newline delimits the full path, which may contain spaces
+    text = text:gsub(marker .. '(/[^\r\n]+)', function(path)
+        if vim.fn.filereadable(path) == 1 then
+            restore_context(context, paths, '󰈙', path)
+            return ''
+        end
+    end)
+
+    -- Older sessions joined the prompt directly to the filename. Only try
+    -- shorter filenames without a delimiter, and stop at the parent directory
+    return text:gsub(marker .. '(/%S+)()', function(candidate, after)
+        if text:find('[\r\n]', after) then
+            return
+        end
+        local path = candidate
+        while path:sub(-1) ~= '/' do
+            if vim.fn.filereadable(path) == 1 then
+                restore_context(context, paths, '󰈙', path)
+                return candidate:sub(#path + 1)
+            end
+            path = path:sub(1, -2)
+        end
+    end)
+end
+
 -- Extract context markers and discard encoded media from ACP replay updates
 local function prepare_session_update(update, context, paths)
     local text = vim.tbl_get(update, 'content', 'text')
-    if type(text) == 'string' then
+    if update.sessionUpdate == 'user_message_chunk' and type(text) == 'string' then
         for _, extension in ipairs({ 'png', 'jpg', 'jpeg', 'svg', 'bmp' }) do
             local pattern = 'Image path: (/%S-%.' .. extension .. ')'
             text = text:gsub(pattern, function(path)
@@ -291,20 +314,7 @@ local function prepare_session_update(update, context, paths)
                 return ''
             end)
         end
-        text = text:gsub(
-            'Sharing the following file as context: (/%S+)',
-            function(candidate)
-                local path = candidate
-                while not vim.uv.fs_stat(path) and path ~= '/' do
-                    path = path:sub(1, -2)
-                end
-                if path == '/' then
-                    return candidate
-                end
-                restore_context(context, paths, '󰈙', path)
-                return candidate:sub(#path + 1)
-            end
-        )
+        text = restore_file_markers(text, context, paths)
         text = text:gsub('Sharing `([^`]+)`:', function(path)
             restore_context(context, paths, '󰈙', path)
             return ''
@@ -327,17 +337,19 @@ local function prepare_session_update(update, context, paths)
 end
 
 -- Session loading
--- Reuse a compatible empty chat for the selected session, otherwise create one
+-- Replay clears the target buffer, including drafts and attached context
 local function target_chat(chat, entry)
     local reusable = chat
         and chat.adapter
         and chat.adapter.name == entry.adapter
         and (not entry.cwd or chat.opts.cwd == entry.cwd)
+        and vim.api.nvim_buf_is_loaded(chat.bufnr)
         and not chat._acp_session_loaded
-        and (
-            (chat.cycle or 1) <= 1
-            or not chat_helpers.has_user_messages(chat.messages or {})
-        )
+        and not chat.current_request
+        and not chat._turn_in_progress
+        and not chat_helpers.has_user_messages(chat.messages)
+        and vim.tbl_isempty(chat.context_items)
+        and not parser.messages(chat, chat.header_line)
 
     if reusable then
         return chat
@@ -365,13 +377,11 @@ local function target_chat(chat, entry)
 end
 
 local function load_entry(chat, entry)
-    local summary_ids = {}
-    local restored_tokens, restored_headers, restored_model, restored_effort, restored_context_window =
-        restored_session_metadata(entry, summary_ids)
     if not ensure_connection(chat) then
         return
     end
 
+    local meta = session_metadata(entry)
     local parent_updates = {}
     local replayed_updates = {}
     local restored_context = {}
@@ -384,7 +394,7 @@ local function load_entry(chat, entry)
                 -- Claude replays compaction summaries as if the user had typed them
                 if
                     update.sessionUpdate == 'user_message_chunk'
-                    and summary_ids[update.messageId]
+                    and meta.summary_ids[update.messageId]
                 then
                     return
                 end
@@ -401,7 +411,8 @@ local function load_entry(chat, entry)
             table.insert(replayed_updates, { update = update, session_id = session_id })
         end,
     })
-    if not ok then
+    -- CodeCompanion can report success after falling back to a new session
+    if not ok or chat.acp_connection.session_id ~= entry.session_id then
         return utils.notify('Failed to load ACP session', vim.log.levels.ERROR)
     end
 
@@ -416,16 +427,16 @@ local function load_entry(chat, entry)
         replayed_updates
     )
 
-    if restored_model then
+    if meta.model then
         local model = entry.adapter == 'claude_code'
-                and claude_restored_model(chat.acp_connection, restored_model)
-            or restored_model
+                and claude_restored_model(chat.acp_connection, meta.model)
+            or meta.model
         local settings_ok = chat.acp_connection:set_model(model)
-        if settings_ok and restored_effort then
+        if settings_ok and meta.effort then
             local effort_config_id = entry.adapter == 'claude_code' and 'effort'
                 or 'reasoning_effort'
             settings_ok =
-                chat.acp_connection:set_config_option(effort_config_id, restored_effort)
+                chat.acp_connection:set_config_option(effort_config_id, meta.effort)
         end
         if not settings_ok then
             utils.notify(
@@ -435,16 +446,16 @@ local function load_entry(chat, entry)
         end
     end
     if entry.adapter == 'claude_code' then
-        restored_context_window = claude_context_window(chat.acp_connection)
+        meta.context_window = claude_context_window(chat.acp_connection)
     end
     local models = chat.acp_connection:get_models()
-    local restored_context_model = models and models.currentModelId
-    if entry.adapter == 'codex' and restored_context_model ~= restored_model then
-        restored_context_window = nil
+    local active_model = models and models.currentModelId
+    if entry.adapter == 'codex' and active_model ~= meta.model then
+        meta.context_window = nil
     end
 
     local restored_turns = restored_user_turn_count(parent_updates)
-    local claude_headers = entry.adapter == 'claude_code' and restored_headers
+    local claude_headers = entry.adapter == 'claude_code' and meta.headers
     local messages, replay_headers = restored_messages(parent_updates, claude_headers)
     chat._acp_restored_messages = messages
     -- A replay ending in a user message (including Claude's interruption marker)
@@ -455,8 +466,8 @@ local function load_entry(chat, entry)
     end
     restore_header_metadata(
         chat,
-        claude_headers and replay_headers or restored_headers,
-        restored_context_model
+        claude_headers and replay_headers or meta.headers,
+        active_model
     )
     for _, context in ipairs(restored_context) do
         chat.context:add({
@@ -465,11 +476,11 @@ local function load_entry(chat, entry)
         })
     end
     chat.cycle = math.max(chat.cycle or 1, restored_turns + 1)
-    chat.tokens = restored_tokens or chat.tokens
-    if restored_context_model and restored_context_window then
+    chat.tokens = meta.tokens or chat.tokens
+    if active_model and meta.context_window then
         chat.context_windows = chat.context_windows or {}
-        if type(chat.context_windows[restored_context_model]) ~= 'number' then
-            chat.context_windows[restored_context_model] = restored_context_window
+        if type(chat.context_windows[active_model]) ~= 'number' then
+            chat.context_windows[active_model] = meta.context_window
         end
     end
     chat._acp_session_loaded = true
