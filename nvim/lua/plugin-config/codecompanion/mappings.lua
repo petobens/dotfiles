@@ -1,6 +1,8 @@
+local baseline = require('codecompanion.interactions.code_review.baseline')
 local code_review = require('codecompanion.interactions.code_review')
 local codecompanion = require('codecompanion')
 local keymaps = require('codecompanion.interactions.chat.keymaps')
+local parser = require('codecompanion.interactions.chat.parser')
 local u = require('utils')
 
 local acp_sessions = require('plugin-config.codecompanion.pickers.acp_sessions')
@@ -353,8 +355,7 @@ local function explore_review_comments()
         return
     end
 
-    local cwd = vim.uv.cwd() or vim.fn.getcwd()
-    local root = u.git_root(cwd) or vim.fs.normalize(cwd)
+    local root = baseline.storage_root()
     local items = vim.iter(comments)
         :map(function(comment)
             return {
@@ -374,18 +375,29 @@ local function explore_review_comments()
 end
 
 local function send_review_comments()
+    local warn = vim.log.levels.WARN
     if #code_review.pending() == 0 then
-        vim.notify('No pending CodeCompanion review comments', vim.log.levels.WARN)
-        return
+        return vim.notify('No pending CodeCompanion review comments', warn)
     end
 
     local chat = codecompanion.last_chat()
     if not chat then
-        vim.notify('No CodeCompanion chat available', vim.log.levels.WARN)
-        return
+        return vim.notify('No CodeCompanion chat available', warn)
+    end
+    local busy = chat.current_request or chat._turn_in_progress
+    if busy or parser.messages(chat, chat.header_line) then
+        return vim.notify('CodeCompanion chat is busy or has a draft', warn)
+    end
+    if not require('codecompanion.config').can_send_code() then
+        return vim.notify('Sending code is disabled', warn)
     end
 
-    chat_helpers.submit_user_message(chat, 'Please address #{code_review}')
+    local prompt = 'Please address #{code_review}'
+    local root = baseline.storage_root()
+    if root ~= chat.opts.cwd then
+        prompt = prompt .. '. Review paths are relative to `' .. root .. '`.'
+    end
+    chat_helpers.submit_user_message(chat, prompt)
     window_helpers.focus_or_toggle_chat({ startinsert = false })
 end
 

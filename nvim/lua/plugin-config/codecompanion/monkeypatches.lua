@@ -108,11 +108,11 @@ local function patch_acp_cwd()
 end
 
 local function patch_steering_responses()
+    -- Keep a rejected steering message from ending the running prompt
     local finish = require('plugin-config.codecompanion.helpers').acp.finish_steering
     local connection = require('codecompanion.acp')
     local store = connection.store_rpc_response
     connection.store_rpc_response = function(self, response)
-        -- Upstream forwards every RPC error to the running prompt, ending it
         if not vim.startswith(tostring(response.id), 'steer:') then
             return store(self, response)
         end
@@ -165,6 +165,7 @@ local function patch_acp_context_window()
 end
 
 local function patch_acp_turn_completion()
+    -- Report interrupted turns as errors and wait for Codex to finish /goal
     local Connection = require('codecompanion.acp')
     local Prompt = require('codecompanion.acp.prompt_builder')
     local handle_message = Connection.handle_incoming_request_or_notification
@@ -216,6 +217,12 @@ local function patch_acp_turn_completion()
 end
 
 local function patch_review_comments()
+    -- A stray .git directory makes CodeCompanion try to snapshot a non-repo
+    local baseline = require('codecompanion.interactions.code_review.baseline')
+    baseline.get_root = function()
+        return u.git_root(vim.uv.cwd())
+    end
+
     local review = require('codecompanion.interactions.code_review')
     local ui = require('codecompanion.interactions.code_review.ui')
     -- Upstream skips absolute paths when redrawing pending comments

@@ -310,3 +310,76 @@ assert(
         and parser.messages(partner, partner.header_line).content == 'real draft',
     'review started with an unsent draft'
 )
+
+-- A stray .git directory outside the chat repo must not trigger a snapshot
+local cwd = vim.uv.cwd()
+local root = vim.fn.tempname()
+vim.fn.mkdir(root .. '/.git', 'p')
+vim.cmd.cd(root)
+local opts = require('codecompanion.config').interactions.code_review.opts
+local storage_dir = opts.storage_dir
+opts.storage_dir = root .. '/reviews'
+local store = require('codecompanion.interactions.code_review.store')
+store.add_comment(root, {
+    path = 'project/test.lua',
+    start_line = 2,
+    end_line = 3,
+    code = 'local x = 1',
+    comment = 'Explain this line #{code_review}',
+})
+local chat = new_chat('codex')
+chat.opts.cwd = root .. '/project'
+vim.api.nvim_set_current_buf(chat.bufnr)
+require('plugin-config.codecompanion.monkeypatches').apply()
+require('plugin-config.codecompanion.mappings').setup(
+    vim.api.nvim_create_augroup('ReviewTest', {})
+)
+local send = vim.fn.maparg('<Leader>rs', 'n', false, true).callback
+local explore = vim.fn.maparg('<Leader>re', 'n', false, true).callback
+
+explore()
+local item = vim.fn.getqflist()[1]
+assert(item.text == 'Explain this line #{code_review}')
+assert(item.lnum == 2 and item.end_lnum == 3)
+assert(vim.api.nvim_buf_get_name(item.bufnr) == root .. '/project/test.lua')
+vim.cmd.cclose()
+
+chat.current_request = {}
+send()
+assert(#store.comments(root) == 1)
+chat.current_request = nil
+
+vim.api.nvim_set_current_buf(partner.bufnr)
+send()
+assert(parser.messages(partner, partner.header_line).content == 'real draft')
+assert(not partner.current_request and #store.comments(root) == 1)
+
+vim.api.nvim_set_current_buf(chat.bufnr)
+send()
+local transcript =
+    table.concat(vim.api.nvim_buf_get_lines(chat.bufnr, 0, -1, false), '\n')
+assert(transcript:find('project/test.lua:2-3', 1, true), transcript)
+assert(transcript:find('Explain this line #{code_review}', 1, true))
+local blocks =
+    require('codecompanion.adapters.acp.helpers').build_messages(chat.adapter, {
+        messages = chat.messages,
+    })
+assert(#blocks == 2 and blocks[1].text:find('Explain this line #{code_review}', 1, true))
+assert(blocks[2].text:find(root, 1, true))
+assert(blocks[1].text:find('local x = 1', 1, true))
+assert(blocks[1].text:find('project/test.lua', 1, true))
+assert(#store.comments(root) == 0)
+
+-- Sent comments must not be listed or sent again
+chat.current_request = nil
+chat._turn_in_progress = false
+local count = #chat.messages
+send()
+assert(#chat.messages == count and not chat.current_request)
+vim.fn.setqflist({ { text = 'unrelated' } })
+explore()
+assert(vim.fn.getqflist()[1].text == 'unrelated' and vim.bo.buftype ~= 'quickfix')
+
+opts.storage_dir = storage_dir
+vim.cmd.cd(cwd)
+vim.fn.delete(root, 'rf')
