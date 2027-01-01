@@ -8,7 +8,7 @@ local build_messages = require('codecompanion.adapters.acp.helpers').build_messa
 
 local M = {}
 
--- Helpers
+-- Credentials
 local function credential(env_var, pass_entry, cached_only)
     return function()
         local value = vim.env[env_var]
@@ -17,6 +17,21 @@ local function credential(env_var, pass_entry, cached_only)
         end
         return u.resolve_pass(pass_entry, cached_only)
     end
+end
+
+local openai_entry = 'openai/yahoomail/apikey'
+local openai_key = credential('OPENAI_API_KEY', openai_entry)
+M.cached_openai_key = credential('OPENAI_API_KEY', openai_entry, true)
+local github_token = credential('GITHUB_TOKEN', 'git/github/petobens/api-key')
+
+-- ACP helpers
+local function acp_token()
+    local token = github_token()
+    if token then
+        -- Load the title key before a long reply outlasts GPG's cache
+        openai_key()
+    end
+    return token
 end
 
 local function acp_messages(self, args)
@@ -31,21 +46,6 @@ local function acp_messages(self, args)
         end
     end
     return parts
-end
-
--- Credentials
-local openai_entry = 'openai/yahoomail/apikey'
-local openai_key = credential('OPENAI_API_KEY', openai_entry)
-M.cached_openai_key = credential('OPENAI_API_KEY', openai_entry, true)
-local github_token = credential('GITHUB_TOKEN', 'git/github/petobens/api-key')
-
-local function acp_token()
-    local token = github_token()
-    if token then
-        -- Load the title key before a long reply outlasts GPG's cache
-        openai_key()
-    end
-    return token
 end
 
 -- Inline editing and background titles
