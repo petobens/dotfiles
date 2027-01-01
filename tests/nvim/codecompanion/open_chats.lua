@@ -23,6 +23,15 @@ api.nvim_buf_set_lines(source, 0, -1, false, vim.tbl_map(tostring, vim.fn.range(
 open_chats.browse({ bufnr = source })
 local prompt = api.nvim_get_current_buf()
 local picker = require('telescope.actions.state').get_current_picker(prompt)
+
+-- Enter before the first result must ignore another picker's selection
+require('telescope.state').set_global_key(
+    'selected_entry',
+    { value = registry.get(best) }
+)
+actions.select_default(prompt)
+assert(not opened and api.nvim_get_current_buf() == prompt, 'opened a stale selection')
+
 local preview = picker.layout.preview.winid
 local function line()
     return api.nvim_win_get_cursor(preview)[1]
@@ -34,12 +43,22 @@ assert(
     end),
     'preview should start at bottom'
 )
+
+-- A draft can change without a status or title change
+api.nvim_buf_set_lines(source, -1, -1, false, { 'draft' })
+assert(
+    vim.wait(2000, function()
+        return line() == 101
+    end),
+    'preview did not follow new text'
+)
+
 api.nvim_win_set_cursor(preview, { 30, 0 })
 api.nvim_buf_set_lines(source, -1, -1, false, { 'new output' })
 state.set_turn_state(best, 'attention')
 assert(
     vim.wait(2000, function()
-        return api.nvim_buf_line_count(api.nvim_win_get_buf(preview)) == 101
+        return api.nvim_buf_line_count(api.nvim_win_get_buf(preview)) == 102
     end),
     'live refresh did not update the preview'
 )
