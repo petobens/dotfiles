@@ -1,3 +1,5 @@
+local chat_helpers = require('plugin-config.codecompanion.helpers').chat
+
 local M = {}
 
 function M.find_session(chat)
@@ -6,39 +8,26 @@ function M.find_session(chat)
         if not query or query == '' then
             return
         end
-        local current_id = chat.acp_connection and chat.acp_connection.session_id or ''
+        local request = string.format(
+            [[find the session whose conversation discussed %q.
 
-        chat:add_message({
-            role = 'user',
-            content = string.format(
-                [[Find the ACP session whose conversation discussed %q.
-
-Search the local Codex sessions in ~/.codex/sessions/**/rollout-*.jsonl and
-Claude sessions in ~/.claude/projects/*/*.jsonl. Use rg to shortlist files by
-distinctive query concepts independently, allowing likely spelling variants,
-then parse only those candidates. Do not require the exact phrase.
-
-For Codex, search input_text/output_text in response_item records whose
-payload.role is "user" or "assistant". Ignore sessions whose session_meta
-payload.source.subagent is present. For Claude, search text content in top-level
-user and assistant records, excluding tool calls and tool results. Do not count
-prompts or answers whose only purpose is finding another session as matching evidence.
-Resolve generated titles from %s; Claude files may also contain aiTitle.
-Exclude the current session ID %q because this request contains the search terms.
+Search all retained sessions, trying distinctive concepts and likely spelling
+variants separately. Match conversation text, not tool output. Ignore sessions
+that only searched for another session, including this one (%s).
+Resolve titles from `%s`.
 
 Return at most five likely matches, newest first, with provider, exact title,
-full session ID, updated date, and a short matching excerpt. Do not edit files
-or load a session.]],
-                query,
-                vim.fs.joinpath(
-                    vim.fn.stdpath('data'),
-                    'codecompanion',
-                    'acp-session-titles.json'
-                ),
-                current_id
-            ),
-        }, { visible = false })
-        chat:submit({ auto_submit = true })
+full session ID, updated date and a short matching excerpt. Do not edit files
+or load a session]],
+            query,
+            chat.acp_connection and chat.acp_connection.session_id or 'no ID yet',
+            vim.fs.joinpath(
+                vim.fn.stdpath('data'),
+                'codecompanion',
+                'acp-session-titles.json'
+            )
+        )
+        chat_helpers.request_skill(chat, 'analyze-agent-sessions', request)
         vim.schedule(function()
             if vim.api.nvim_get_current_buf() == chat.bufnr then
                 vim.cmd.stopinsert()
