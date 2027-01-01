@@ -28,11 +28,6 @@ local function hide_chats()
     end, 1)
 end
 
-local function send_message(chat_obj)
-    vim.cmd.stopinsert()
-    keymaps.send.callback(chat_obj)
-end
-
 local function open_options()
     keymaps.options.callback()
     vim.defer_fn(function()
@@ -57,6 +52,14 @@ local function open_debug(chat_obj)
     end, 1)
 end
 
+local function resume_insert(bufnr, delay)
+    vim.defer_fn(function()
+        if vim.api.nvim_get_current_buf() == bufnr and vim.bo.modifiable then
+            vim.cmd.startinsert({ bang = true })
+        end
+    end, delay)
+end
+
 local function create_chat(cwd)
     if cwd then
         local args = {
@@ -69,11 +72,9 @@ local function create_chat(cwd)
     else
         vim.cmd.CodeCompanionChat()
     end
-    -- Hack to make completions work immediately in a new chat
+    -- Re-enter insert mode once the new chat is ready for completion
     vim.cmd.stopinsert()
-    vim.defer_fn(function()
-        vim.cmd.startinsert({ bang = true })
-    end, 100)
+    resume_insert(vim.api.nvim_get_current_buf(), 100)
 end
 
 local function browse_worktrees()
@@ -127,11 +128,7 @@ function M.chat_keymaps()
         close = { modes = { n = '<A-x>', i = '<A-x>' } },
         clear = { modes = { n = '<A-w>', i = '<A-w>' } },
         -- Message actions
-        send = {
-            modes = { n = '<C-o>', i = '<C-o>' },
-            description = 'Send message',
-            callback = send_message,
-        },
+        send = { modes = { n = '<C-o>', i = '<C-o>' } },
         steer = {
             modes = { n = '<Leader>si' },
             description = '[S]teer with new [i]nstructions',
@@ -164,9 +161,7 @@ function M.chat_keymaps()
             callback = open_debug,
         },
         -- Chat modes
-        _btw = {
-            modes = { n = '<Leader>bt' },
-        },
+        _btw = { modes = { n = '<Leader>bt' } },
         clear_approvals = { modes = { n = '<Leader>ra' } },
         yolo_mode = { modes = { n = '<Leader>ym' } },
     }
@@ -185,7 +180,7 @@ function M.shared_keymaps()
     }
 end
 
--- CodeCompanion chat filetype-local mapping callbacks
+-- Chat buffer actions
 local function show_adapter_info(chat_obj)
     local adapter = chat_obj.adapter
     local model = state_helpers.get_adapter_model(adapter)
@@ -193,29 +188,22 @@ local function show_adapter_info(chat_obj)
     if model_params.session_config_options then
         model_params.session_config_options.model = model
     end
-    local adapter_info = {
-        { 'name', adapter.name },
-        { 'model', model },
-        { 'model_params', model_params },
-    }
-    local lines = vim.iter(adapter_info)
-        :map(function(item)
-            return string.format('%s = %s', item[1], vim.inspect(item[2]))
-        end)
-        :totable()
-    vim.print(string.format('Adapter Info\n%s', table.concat(lines, '\n')))
+    vim.print(table.concat({
+        'Adapter Info',
+        'name = ' .. vim.inspect(adapter.name),
+        'model = ' .. vim.inspect(model),
+        'model_params = ' .. vim.inspect(model_params),
+    }, '\n'))
 end
 
-local function insert_last_user_prompt()
-    vim.cmd.stopinsert()
-    local last = state_helpers.get_last_user_prompt()
-    if not last or last == '' then
+local function insert_last_user_prompt(chat)
+    local last = state_helpers.get_last_user_prompt(chat)
+    if not last or last == '' or not vim.bo.modifiable then
         return
     end
+    vim.cmd.stopinsert()
     vim.api.nvim_put(last, 'c', true, true)
-    vim.defer_fn(function()
-        vim.cmd.startinsert({ bang = true })
-    end, 1)
+    resume_insert(chat.bufnr, 1)
 end
 
 local function toggle_chat_zoom()
@@ -223,8 +211,7 @@ local function toggle_chat_zoom()
     window_helpers.toggle_cc_zoom()
 end
 
-local function yank_session_id()
-    local chat = codecompanion.buf_get_chat(vim.api.nvim_get_current_buf())
+local function yank_session_id(chat)
     local session_id = chat.acp_connection and chat.acp_connection.session_id
     if not session_id then
         vim.notify('No ACP session ID available', vim.log.levels.WARN)
@@ -235,22 +222,31 @@ local function yank_session_id()
     vim.notify('Yanked session ID: ' .. session_id, vim.log.levels.INFO)
 end
 
-local function open_file_link()
+local function open_file_link(chat)
     local target = vim.api.nvim_get_current_line():match('%b[]%((.-)%)')
-    if not target then
+    if not target or target == '' or target:match('^%a[%w+.-]*://') then
         return
     end
     local file, line = target:match('^(.-):(%d+)$')
-    u.split_open(file or target)
+    file = vim.fs.normalize(file or target)
+    if not vim.startswith(file, '/') then
+        file = vim.fs.joinpath(chat.opts.cwd or vim.uv.cwd(), file)
+    end
+    if vim.fn.filereadable(file) == 0 and vim.fn.isdirectory(file) == 0 then
+        return vim.notify('Cannot read file: ' .. file, vim.log.levels.WARN)
+    end
+    u.split_open(vim.fn.fnameescape(file))
     if line then
-        vim.api.nvim_win_set_cursor(0, { tonumber(line), 0 })
+        local row = math.max(1, math.min(tonumber(line), vim.api.nvim_buf_line_count(0)))
+        vim.api.nvim_win_set_cursor(0, { row, 0 })
         vim.cmd.normal('zz')
     end
 end
 
--- CodeCompanion chat filetype-local mappings
-local function setup_codecompanion_filetype_mappings(e)
-    local bufnr = e.buf
+-- Chat buffer mappings
+local function setup_chat_mappings(e)
+    local bufnr = e.data.bufnr
+    local chat = codecompanion.buf_get_chat(bufnr)
 
     vim.keymap.set('i', '<C-h>', '<Esc><C-w>h', {
         buf = bufnr,
@@ -258,14 +254,12 @@ local function setup_codecompanion_filetype_mappings(e)
     })
 
     vim.keymap.set({ 'i', 'n' }, '<A-i>', function()
-        local chat_obj = codecompanion.buf_get_chat(bufnr)
-        show_adapter_info(chat_obj)
+        show_adapter_info(chat)
     end, { buf = bufnr, desc = 'Show adapter info' })
 
-    vim.keymap.set({ 'i', 'n' }, '<C-p>', insert_last_user_prompt, {
-        buf = bufnr,
-        desc = 'Insert last user prompt',
-    })
+    vim.keymap.set({ 'i', 'n' }, '<C-p>', function()
+        insert_last_user_prompt(chat)
+    end, { buf = bufnr, desc = 'Insert last user prompt' })
 
     vim.keymap.set({ 'n', 'i' }, '<A-t>', toggle_chat_zoom, {
         buf = bufnr,
@@ -273,17 +267,17 @@ local function setup_codecompanion_filetype_mappings(e)
     })
 
     vim.keymap.set('n', '<Leader>pm', function()
-        acp_helpers.toggle_plan_mode(codecompanion.buf_get_chat(bufnr))
+        acp_helpers.toggle_plan_mode(chat)
     end, { buf = bufnr, desc = '[P]lan [m]ode: toggle' })
 
     vim.keymap.set({ 'n', 'i' }, '<A-l>', function()
         vim.cmd.stopinsert()
-        loops.review.toggle(codecompanion.buf_get_chat(bufnr))
+        loops.review.toggle(chat)
     end, { buf = bufnr, desc = 'Toggle agent review loop' })
 
     vim.keymap.set({ 'n', 'i' }, '<A-r>', function()
         vim.cmd.stopinsert()
-        loops.review.opinion(codecompanion.buf_get_chat(bufnr))
+        loops.review.opinion(chat)
     end, { buf = bufnr, desc = 'Ask the other agent to review the current chat' })
 
     vim.keymap.set({ 'n', 'i' }, '<A-j>', open_chats.open_partner, {
@@ -291,25 +285,24 @@ local function setup_codecompanion_filetype_mappings(e)
         desc = 'Jump to paired review chat',
     })
 
-    vim.keymap.set('n', '<Leader>ys', yank_session_id, {
-        buf = bufnr,
-        desc = '[Y]ank [s]ession ID to clipboard',
-    })
+    vim.keymap.set('n', '<Leader>ys', function()
+        yank_session_id(chat)
+    end, { buf = bufnr, desc = '[Y]ank [s]ession ID to clipboard' })
 
     vim.keymap.set({ 'n', 'i' }, '<A-1>', function()
-        cli.open_chat('codex', codecompanion.buf_get_chat(bufnr))
+        cli.open_chat('codex', chat)
     end, { buf = bufnr, desc = 'Open Codex in tmux' })
 
     vim.keymap.set({ 'n', 'i' }, '<A-2>', function()
-        cli.open_chat('claude_code', codecompanion.buf_get_chat(bufnr))
+        cli.open_chat('claude_code', chat)
     end, { buf = bufnr, desc = 'Open Claude in tmux' })
 
     vim.keymap.set({ 'n', 'i' }, '<A-s>', function()
-        acp_sessions.browse(codecompanion.buf_get_chat(bufnr))
+        acp_sessions.browse(chat)
     end, { buf = bufnr, desc = 'Browse ACP sessions' })
 
     vim.keymap.set({ 'i', 'n' }, '<A-b>', function()
-        open_chats.browse(codecompanion.buf_get_chat(bufnr))
+        open_chats.browse(chat)
     end, { buf = bufnr, desc = 'Browse open CodeCompanion chats' })
 
     vim.keymap.set('i', '<A-g>', browse_worktrees, {
@@ -317,21 +310,12 @@ local function setup_codecompanion_filetype_mappings(e)
         desc = 'Browse Git worktrees',
     })
 
-    vim.keymap.set('n', '<Leader>gf', open_file_link, {
-        buf = bufnr,
-        desc = '[G]o to [f]ile link on current line',
-    })
+    vim.keymap.set('n', '<Leader>gf', function()
+        open_file_link(chat)
+    end, { buf = bufnr, desc = '[G]o to [f]ile link on current line' })
 end
 
-local function setup_filetype_mappings(group)
-    vim.api.nvim_create_autocmd('FileType', {
-        group = group,
-        pattern = 'codecompanion',
-        desc = 'CodeCompanion filetype mappings',
-        callback = setup_codecompanion_filetype_mappings,
-    })
-end
-
+-- Global actions
 local function paste_selection_to_chat()
     codecompanion.add()
     if vim.bo.filetype ~= 'codecompanion' then
@@ -456,7 +440,7 @@ local function setup_global_mappings()
     })
 
     vim.keymap.set('n', '<Leader>cb', function()
-        open_chats.browse(codecompanion.buf_get_chat(vim.api.nvim_get_current_buf()))
+        open_chats.browse(codecompanion.buf_get_chat(0))
     end, {
         desc = '[C]hat [b]uffers: browse open CodeCompanion chats',
     })
@@ -470,7 +454,7 @@ local function setup_global_mappings()
     })
 
     vim.keymap.set('n', '<Leader>cs', function()
-        acp_sessions.browse(codecompanion.buf_get_chat(vim.api.nvim_get_current_buf()))
+        acp_sessions.browse(codecompanion.buf_get_chat(0))
     end, {
         desc = '[C]hat [s]essions: browse ACP history',
     })
@@ -485,7 +469,11 @@ local function setup_global_mappings()
 
     -- Selection and context mappings
     vim.keymap.set('n', '<Leader>ac', function()
-        chat_helpers.add_context({ vim.api.nvim_buf_get_name(0) })
+        local path = vim.api.nvim_buf_get_name(0)
+        if vim.bo.buftype ~= '' or vim.fn.filereadable(path) == 0 then
+            return vim.notify('No readable file to attach', vim.log.levels.WARN)
+        end
+        chat_helpers.add_context({ path })
     end, {
         desc = '[A]dd [c]urrent file to CodeCompanion',
     })
@@ -520,7 +508,13 @@ end
 
 -- Public setup
 function M.setup(group)
-    setup_filetype_mappings(group)
+    -- The Options popup shares the chat filetype but has no chat session
+    vim.api.nvim_create_autocmd('User', {
+        group = group,
+        pattern = 'CodeCompanionChatCreated',
+        desc = 'Set CodeCompanion chat mappings',
+        callback = setup_chat_mappings,
+    })
     setup_global_mappings()
 end
 
