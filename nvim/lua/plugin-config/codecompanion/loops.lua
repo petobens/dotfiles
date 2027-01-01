@@ -1,11 +1,19 @@
+-- The current chat implements changes and the other agent reviews them
 local adapters = require('codecompanion.adapters')
 local parser = require('codecompanion.interactions.chat.parser')
 
 local helpers = require('plugin-config.codecompanion.helpers')
 local state = helpers.state
 
-local M = {
-    review = {},
+local M = { review = {} }
+
+-- Private loop state
+local review = {
+    min_reviews = 1,
+    max_reviews = 4,
+    reviewers = { codex = 'claude_code', claude_code = 'codex' },
+    -- Both chat buffers point to the same loop
+    running = {},
 }
 
 local requests = {
@@ -29,11 +37,12 @@ local function last_reply(chat)
     return message and message.role == 'llm' and vim.trim(message.content or '') or ''
 end
 
--- The last feedback request identifies the reviewer even after a restart
+-- Reviewer pairing
 local function feedback_reviewer_id(messages)
     -- Claude can append an interruption notice after the closing backtick
     local feedback =
         '^Use `review%-loop` as implementer%. Round %d+%.%s+Session: `([%w-]+)`'
+    -- The latest feedback request identifies the reviewer after a restart
     for i = #messages, 1, -1 do
         local msg = messages[i]
         if msg.role == 'user' and type(msg.content) == 'string' then
@@ -95,15 +104,6 @@ local function restore_reviewer(chat, entry)
     return chat._acp_session_loaded and chat.acp_connection.session_id == entry.session_id
 end
 
--- One agent implements in the current chat and the other reviews the result
-local review = {
-    min_reviews = 1,
-    max_reviews = 4,
-    reviewers = { codex = 'claude_code', claude_code = 'codex' },
-    -- Both chat buffers point to the same loop
-    running = {},
-}
-
 -- Either side of a saved pair can be reopened first
 function M.review.restore_pair(chat)
     local Chat = require('codecompanion.interactions.chat')
@@ -127,6 +127,7 @@ function M.review.restore_pair(chat)
     end
 end
 
+-- Notifications and chat titles
 function review.notify(message, level, loop)
     local prefix = 'Review: '
     if loop then
@@ -148,6 +149,7 @@ local function refresh_review_titles()
     vim.api.nvim_exec_autocmds('User', { pattern = 'CodeCompanionReviewStateChanged' })
 end
 
+-- Review loop
 function review.finish(loop, reason, interrupted)
     for _, chat in ipairs({ loop.implementer, loop.reviewer }) do
         review.running[chat.bufnr] = nil
@@ -210,7 +212,21 @@ function review.request_review(loop)
     review.send(loop, loop.reviewer, requests.review)
 end
 
--- Finish once the reviewer approves and the implementer has nothing left to change
+-- A final "Not ready" overrides an earlier approval summary
+local function parse_verdict(reply, allow_summary)
+    local verdict = reply:match('[^\n]*$'):lower():gsub('[*`.]', '')
+    if verdict == 'not ready' then
+        return false
+    elseif verdict == 'change ready' then
+        return true
+    end
+    -- ACP can join progress text directly to the implementer's final summary
+    local summary = '%*%*change ready%*%*%s+### summary of changes%s'
+    if allow_summary and reply:lower():find(summary) then
+        return true
+    end
+end
+
 function review.advance(loop, chat)
     local reply = last_reply(chat)
     if reply == '' then
@@ -221,19 +237,11 @@ function review.advance(loop, chat)
         return review.request_review(loop)
     end
 
-    local verdict = reply:match('[^\n]*$'):lower():gsub('[*`.]', '')
-    -- ACP can join progress text directly to the final approval
-    local is_ready = verdict == 'change ready'
-        or (
-            chat == loop.implementer
-            and loop.is_approved
-            and verdict ~= 'not ready'
-            and reply:lower():find('%*%*change ready%*%*%s+### summary of changes%s')
-                ~= nil
-        )
-    if not is_ready and verdict ~= 'not ready' then
+    local is_ready = parse_verdict(reply, chat == loop.implementer and loop.is_approved)
+    if is_ready == nil then
         return review.finish(loop, 'stopped, no clear verdict in the last reply')
     elseif chat == loop.reviewer then
+        -- Even after approval, the implementer must confirm no further changes
         loop.is_approved = is_ready
         return review.send(loop, loop.implementer, requests.implement)
     elseif loop.count >= review.min_reviews and loop.is_approved and is_ready then
@@ -289,7 +297,7 @@ function review.start(implementer, opinion)
         return review.notify('reviewer is busy or has a draft', nil, loop)
     end
 
-    -- Stop if either chat submits out of turn
+    -- A manual submission takes priority over the next automatic turn
     function loop.callbacks.on_submitted(chat)
         if chat ~= loop.waiting then
             review.finish(loop, 'stopped, another request was submitted', true)
@@ -313,7 +321,8 @@ function review.start(implementer, opinion)
         loop.waiting = nil
         local failure = data.status ~= 'success'
             and 'stopped, a turn failed or was cancelled'
-        -- Restore can process an implementer reply before startup sends the first review
+        -- The implementer can finish during restore. Let startup send the
+        -- first review so we don't request it twice.
         if entry then
             if failure then
                 review.finish(loop, failure)
@@ -336,7 +345,6 @@ function review.start(implementer, opinion)
         review.finish(loop, 'stopped, a chat was closed', true)
     end
 
-    -- Watch both chats so either one can stop the loop
     for _, chat in ipairs({ implementer, loop.reviewer }) do
         review.running[chat.bufnr] = loop
         for event, callback in pairs(loop.callbacks) do
@@ -381,8 +389,9 @@ function review.start(implementer, opinion)
     end
 end
 
--- Standalone opinions share the review state but keep normal chat notifications
+-- Review status and controls
 function M.review.in_loop(chat)
+    -- Standalone opinions share the review state but keep normal chat notifications
     local loop = review.running[chat.bufnr]
     return loop ~= nil and not loop.opinion
 end
