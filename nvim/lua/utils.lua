@@ -48,7 +48,7 @@ end
 function M.split_open(file)
     local split = M.should_vsplit() and 'vsplit' or 'split'
     if file then
-        vim.cmd[split](file)
+        vim.cmd[split](vim.fn.fnameescape(file))
     else
         vim.cmd[split]()
     end

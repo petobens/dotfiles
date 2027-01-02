@@ -776,12 +776,14 @@ local function forward_search()
     end
 
     local root = vim.fs.dirname(main)
-    local copy = vim.fn.tempname()
-    if vim.system({ 'cp', '-r', root, copy }):wait().code ~= 0 then
-        vim.notify('Could not copy the Typst project', vim.log.levels.ERROR)
-        return
+    local source = vim.fs.relpath(root, api.nvim_buf_get_name(0))
+    if not source then
+        return vim.notify(
+            'Source is outside the Typst project: ' .. root,
+            vim.log.levels.WARN
+        )
     end
-    local source = vim.fs.normalize(api.nvim_buf_get_name(0))
+
     local lines = api.nvim_buf_get_lines(0, 0, -1, false)
     local cursor = api.nvim_win_get_cursor(0)[1]
     vim.treesitter.get_parser(0, 'typst'):parse(true) -- Refresh syntax nodes
@@ -789,19 +791,41 @@ local function forward_search()
         cursor = cursor + 1
     end
     table.insert(lines, cursor, MARKER)
-    vim.fn.writefile(lines, copy .. source:sub(#root + 1))
+
+    local copy = vim.fn.tempname()
+    local function cleanup()
+        vim.fs.rm(copy, { recursive = true, force = true })
+    end
+    if vim.system({ 'cp', '-r', root .. '/.', copy }):wait().code ~= 0 then
+        cleanup()
+        return vim.notify('Could not copy the Typst project', vim.log.levels.ERROR)
+    end
+
+    -- A copied symlink can still point to the original source. Replace the
+    -- link itself and refuse to write through a linked directory
+    local target = vim.fs.joinpath(copy, source)
+    local parent = vim.fs.dirname(target)
+    if vim.uv.fs_realpath(parent) ~= parent then
+        cleanup()
+        return vim.notify('Cannot mark a linked Typst directory', vim.log.levels.WARN)
+    end
+    vim.fs.rm(target, { force = true })
+    vim.fn.writefile(lines, target)
 
     -- `sync=1` skips slow layout-neutral work; querying all matches keeps an
     -- empty result distinct from an evaluation failure
     local command = { 'typst', 'eval', '--root', copy, '--input', 'sync=1' }
     local query = 'query(<nvim-sync>)'
-    vim.list_extend(command, { '--in', copy .. main:sub(#root + 1), query })
+    vim.list_extend(
+        command,
+        { '--in', vim.fs.joinpath(copy, vim.fs.basename(main)), query }
+    )
 
     vim.system(
         command,
         { text = true },
         vim.schedule_wrap(function(result)
-            vim.fs.rm(copy, { recursive = true, force = true })
+            cleanup()
             if result.code ~= 0 then
                 local message = vim.trim(result.stderr or '')
                 vim.notify(

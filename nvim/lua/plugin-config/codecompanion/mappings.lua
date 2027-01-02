@@ -235,7 +235,7 @@ local function open_file_link(chat)
     if vim.fn.filereadable(file) == 0 and vim.fn.isdirectory(file) == 0 then
         return vim.notify('Cannot read file: ' .. file, vim.log.levels.WARN)
     end
-    u.split_open(vim.fn.fnameescape(file))
+    u.split_open(file)
     if line then
         local row = math.max(1, math.min(tonumber(line), vim.api.nvim_buf_line_count(0)))
         vim.api.nvim_win_set_cursor(0, { row, 0 })
@@ -407,7 +407,7 @@ local function edit_repo_rules()
     for _, name in ipairs({ 'AGENTS.md', 'CLAUDE.md' }) do
         local file = vim.fs.joinpath(root, name)
         if vim.fn.filereadable(file) == 1 then
-            return u.split_open(vim.fn.fnameescape(file))
+            return u.split_open(file)
         end
     end
     vim.notify(

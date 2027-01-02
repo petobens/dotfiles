@@ -103,4 +103,31 @@ vim.cmd.Tmux2Qf('1')
 vim.system = system
 local items = vim.fn.getqflist()
 assert(#items == 2 and items[1].text == 'first' and items[2].text == 'second')
+-- Forward search must only mark the temporary copy, even for linked files
+vim.opt.runtimepath:append(site .. 'nvim-treesitter-textobjects')
+vim.opt.runtimepath:append(vim.fn.stdpath('data') .. '/site')
+local root = vim.fn.tempname()
+local project = root .. '/paper #1'
+local original = root .. '/source.typ'
+local chapter = project .. '/chapter.typ'
+vim.fn.mkdir(project, 'p')
+vim.fn.writefile({ 'Original' }, original)
+assert(vim.uv.fs_symlink(original, chapter))
+vim.fn.writefile({}, project .. '/chapter.pdf')
+require('utils').split_open(chapter)
+assert(api.nvim_buf_get_name(0) == chapter)
+vim.bo.filetype = 'typst'
+dofile('nvim/ftplugin/typst.lua')
+local marked
+vim.system = function(command, ...)
+    if command[1] == 'typst' then
+        marked = vim.fn.readfile(command[#command - 1])[1]
+        return
+    end
+    return system(command, ...)
+end
+vim.fn.maparg('<Leader>sl', 'n', false, true).callback()
+vim.system = system
+assert(marked:find('nvim-sync', 1, true))
+assert(vim.fn.readfile(original)[1] == 'Original')
 print('Neovim action tests passed')

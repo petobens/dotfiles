@@ -11,7 +11,7 @@ local function open_file_at_commit_split()
     local line = vim.api.nvim_get_current_line()
     local file = line:match('^diff %-%-git a/.- b/(.+)$')
     if commit and file then
-        u.split_open(vim.fn.fnameescape(vim.fn.FugitiveFind(commit .. ':' .. file)))
+        u.split_open(vim.fn.FugitiveFind(commit .. ':' .. file))
     else
         vim.notify(
             'Not on a diff --git line or not in a commit buffer',

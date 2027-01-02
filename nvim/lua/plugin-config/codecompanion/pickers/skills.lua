@@ -73,7 +73,7 @@ end
 
 function M.open_file()
     M.browse(function(skill)
-        u.split_open(vim.fn.fnameescape(skill.path))
+        u.split_open(skill.path)
     end)
 end
 

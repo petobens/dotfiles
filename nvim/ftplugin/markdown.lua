@@ -157,7 +157,7 @@ vim.keymap.set('n', '<Leader>gf', function()
     end
     local u = require('utils')
     path = path:sub(1, 1) == '/' and path or vim.fs.joinpath(u.buffer_dir(), path)
-    u.split_open(vim.fn.fnameescape(path))
+    u.split_open(path)
 end, { buf = 0, desc = '[G]o to first [f]ile link on current line' })
 
 ---- Compiling

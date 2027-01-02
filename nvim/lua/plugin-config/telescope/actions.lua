@@ -25,10 +25,13 @@ end
 local function open_commit(command)
     return helpers.with_entry(function(entry, cwd)
         local git_dir = vim.fn.FugitiveExtractGitDir(cwd)
-        local path = vim.fn.fnameescape(vim.fn.FugitiveFind(entry.value, git_dir))
+        local path = vim.fn.FugitiveFind(entry.value, git_dir)
         -- Fugitive pins the status window, so Enter needs a separate split there
-        local open = command or (vim.wo.winfixbuf and u.split_open or vim.cmd.edit)
-        open(path)
+        if not command and vim.wo.winfixbuf then
+            return u.split_open(path)
+        end
+        local open = command or vim.cmd.edit
+        open(vim.fn.fnameescape(path))
     end)
 end
 

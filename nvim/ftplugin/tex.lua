@@ -220,8 +220,13 @@ local function delete_aux_files()
         { prompt = string.format('Delete %d auxiliary files? [y/n] ', #rm_files) },
         function(input)
             if input == 'y' then
-                for _, f in ipairs(rm_files) do
-                    vim.system({ 'trash-put', f }):wait()
+                local command = vim.list_extend({ 'trash-put', '--' }, rm_files)
+                local result = vim.system(command, { text = true }):wait()
+                if result.code ~= 0 then
+                    return vim.notify(
+                        'trash-put failed: ' .. vim.trim(result.stderr),
+                        vim.log.levels.ERROR
+                    )
                 end
                 vim.notify(
                     string.format('Deleted %d auxiliary files', #rm_files),
