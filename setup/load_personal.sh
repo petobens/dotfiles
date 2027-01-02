@@ -13,16 +13,29 @@ load_personal() {
         return 1
     }
 
-    gpg_private="$onedrive/$(jq -er '.gpg_private' "$personal_config")"
-    gpg_public="$onedrive/$(jq -er '.gpg_public' "$personal_config")"
-    netrc="$onedrive/$(jq -er '.netrc' "$personal_config")"
-    pass_repo=$(jq -er '.pass_repo' "$personal_config")
-    ssh_config="$onedrive/$(jq -er '.ssh_config' "$personal_config")"
-    ssh_private="$onedrive/$(jq -er '.ssh_private' "$personal_config")"
-    ssh_public="$onedrive/$(jq -er '.ssh_public' "$personal_config")"
-    mapfile -t repos < <(jq -er '.repos[]' "$personal_config")
-    ((${#repos[@]})) || {
-        printf 'No repositories configured in %s\n' "$personal_config" >&2
+    # An empty credential path would link the entire OneDrive directory
+    local settings
+    settings=$(jq -ers --arg root "$onedrive" '
+        def nonempty: type == "string" and test("\\S") and (test("[\\r\\n\\x00]") | not);
+        def relative: nonempty and (split("/") | all(. != "" and . != "." and . != ".."));
+        select(length == 1) | .[0]
+        | [.gpg_private, .gpg_public, .netrc, .ssh_config, .ssh_private, .ssh_public] as $paths
+        | select(($paths | all(relative)) and (.pass_repo | nonempty)
+            and (.repos | type == "array" and length > 0 and all(nonempty)))
+        | ($paths[] | $root + "/" + .), .pass_repo, .repos[]
+    ' "$personal_config") || {
+        printf 'Invalid credential paths or repositories in %s\n' "$personal_config" >&2
         return 1
     }
+
+    {
+        IFS= read -r gpg_private
+        IFS= read -r gpg_public
+        IFS= read -r netrc
+        IFS= read -r ssh_config
+        IFS= read -r ssh_private
+        IFS= read -r ssh_public
+        IFS= read -r pass_repo
+        mapfile -t repos
+    } <<< "$settings"
 }

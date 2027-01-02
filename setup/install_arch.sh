@@ -21,6 +21,12 @@ read_setting() {
     complete -r -I
 }
 
+disk_is_unmounted() {
+    local mounts
+    mounts=$(lsblk -nrpo MOUNTPOINTS "$1") || die "Cannot check mounts on $1"
+    [[ $mounts != *[![:space:]]* ]]
+}
+
 set_password() {
     local account=$1
     until arch-chroot /mnt passwd "$account"; do
@@ -90,10 +96,7 @@ default_disk=$(
     largest=0
     while read -r candidate size type removable; do
         [[ $type == disk && $removable == 0 ]] || continue
-        if lsblk -nrpo MOUNTPOINTS "$candidate" |
-            grep -q '[^[:space:]]'; then
-            continue
-        fi
+        disk_is_unmounted "$candidate" || continue
         if ((size > largest)); then
             largest=$size
             disk=$candidate
@@ -107,9 +110,7 @@ read_setting "Target disk [$default_disk]: " \
 disk=${REPLY:-$default_disk}
 disk=$(realpath -e -- "$disk") || die 'Cannot resolve the selected disk'
 [[ -b $disk && $(lsblk -dnro TYPE "$disk") == disk ]] || die "Not a whole disk: $disk"
-if lsblk -nrpo MOUNTPOINTS "$disk" | grep '[^[:space:]]' > /dev/null; then
-    die "$disk or one of its partitions is mounted"
-fi
+disk_is_unmounted "$disk" || die "$disk or one of its partitions is mounted"
 
 printf '\n%s will be completely erased and replaced with:\n' "$disk"
 printf '  EFI:   1 GiB, FAT32, mounted at /boot\n'

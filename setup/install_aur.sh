@@ -9,6 +9,9 @@ section() {
 
 printf '\033[1;32m:: Starting AUR package installation\033[0m\n'
 
+list=$("$script_dir/load_packages.sh" aur)
+mapfile -t packages <<< "$list"
+
 section 'Configuring AUR builds'
 sudo install -Dm644 /dev/stdin /etc/makepkg.conf.d/dotfiles.conf << 'EOF'
 BUILDDIR=/tmp/makepkg
@@ -28,21 +31,6 @@ if ! command -v yay > /dev/null; then
 fi
 
 section 'Installing AUR packages'
-mapfile -t packages < <(
-    sed -e '/^[[:space:]]*#/d' -e '/^[[:space:]]*$/d' "$script_dir/packages/aur.txt"
-)
-
-if systemd-detect-virt --vm --quiet; then
-    section 'Skipping packages unnecessary in the VM'
-    mapfile -t packages < <(
-        printf '%s\n' "${packages[@]}" |
-            grep -Fvx -f <(
-                sed -e '/^[[:space:]]*#/d' -e '/^[[:space:]]*$/d' \
-                    "$script_dir/packages/vm_skip.txt"
-            )
-    )
-fi
-
 yay -S --needed --noconfirm --answerdiff=None --removemake --cleanafter "${packages[@]}"
 
 section 'Cleaning package caches'

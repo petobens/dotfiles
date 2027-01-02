@@ -4,7 +4,7 @@ set -euo pipefail
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 backup_root=${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles-backup/$(date +%Y%m%d-%H%M%S-%N)
 
-declare netrc personal_config ssh_config ssh_public
+declare netrc="" personal_config ssh_config ssh_public
 
 # shellcheck disable=SC1091
 source "$repo/setup/load_personal.sh"
@@ -40,6 +40,17 @@ symlink_if_exists() {
 }
 
 printf '\033[1;32m:: Starting dotfile symlinking\033[0m\n'
+
+# Check optional credentials before moving any existing dotfiles
+if [[ -r $personal_config ]]; then
+    load_personal
+    for file in "$netrc" "$ssh_config" "$ssh_public"; do
+        if [[ -d $file ]]; then
+            printf 'Expected a credential file, got a directory: %s\n' "$file" >&2
+            exit 1
+        fi
+    done
+fi
 
 section 'Home-directory configuration'
 symlink "$repo/bin" "$HOME/bin"
@@ -127,8 +138,7 @@ section 'Credential configuration'
 install -d -m700 "$HOME/.gnupg"
 symlink "$repo/config/gnupg/gpg-agent.conf" "$HOME/.gnupg/gpg-agent.conf"
 symlink /usr/bin/gopass "$HOME/.local/bin/pass"
-if [[ -r $personal_config ]]; then
-    load_personal
+if [[ -n $netrc ]]; then
     symlink_if_exists "$netrc" "$HOME/.netrc.gpg"
     symlink_if_exists "$ssh_config" "$HOME/.ssh/config"
     symlink_if_exists "$ssh_public" "$HOME/.ssh/id_rsa.pub"
