@@ -46,17 +46,30 @@ end
 
 -- Connections
 local connections_path = vim.fs.joinpath(vim.env.HOME, '.config', '.db_connections.json')
-local connections_file = io.open(connections_path, 'r')
-
-if connections_file then
-    local connections = {}
-    for _, connection in pairs(vim.json.decode(connections_file:read('*a'))) do
-        connections[#connections + 1] = {
-            name = connection.name,
-            url = connection.url,
-        }
+local function read_connections()
+    local contents = require('utils').read_file(connections_path)
+    if not contents then
+        return
     end
-    connections_file:close()
+    local ok, entries = pcall(vim.json.decode, contents)
+    if not ok or type(entries) ~= 'table' then
+        return vim.notify('Invalid JSON in ' .. connections_path, vim.log.levels.WARN)
+    end
+    local connections = {}
+    for _, entry in pairs(entries) do
+        if
+            type(entry) == 'table'
+            and type(entry.name) == 'string'
+            and type(entry.url) == 'string'
+        then
+            connections[#connections + 1] = { name = entry.name, url = entry.url }
+        else
+            vim.notify(
+                'Skipped invalid database connection in ' .. connections_path,
+                vim.log.levels.WARN
+            )
+        end
+    end
     table.sort(connections, function(a, b)
         return a.name < b.name
     end)
@@ -64,6 +77,7 @@ if connections_file then
 end
 
 -- Setup
+read_connections()
 vim.g.db_ui_execute_on_save = 0
 vim.g.db_ui_force_echo_notifications = 1
 vim.g.db_ui_save_location = query_directories[2]

@@ -1,9 +1,8 @@
--- luacheck:ignore 631
 local lint = require('lint')
 
 -- Automatically run linters
 local lint_group = vim.api.nvim_create_augroup('nvim_lint', { clear = true })
-local lint_generation = {}
+local pending = {}
 
 local function should_lint(bufnr)
     local win_config = vim.api.nvim_win_get_config(0)
@@ -24,13 +23,15 @@ local function should_lint(bufnr)
 end
 
 local function run_linters(bufnr, filter)
-    if vim.api.nvim_buf_is_valid(bufnr) then
-        vim.api.nvim_buf_call(bufnr, function()
-            if should_lint(bufnr) then
-                lint.try_lint(nil, { ignore_errors = true, filter = filter })
-            end
-        end)
+    pending[bufnr] = nil
+    if not vim.api.nvim_buf_is_loaded(bufnr) then
+        return
     end
+    vim.api.nvim_buf_call(bufnr, function()
+        if should_lint(bufnr) then
+            lint.try_lint(nil, { ignore_errors = true, filter = filter })
+        end
+    end)
 end
 
 local function live_linter(linter)
@@ -41,7 +42,6 @@ vim.api.nvim_create_autocmd('BufEnter', {
     desc = 'Run live nvim-lint linters when entering buffers',
     group = lint_group,
     callback = function(e)
-        lint_generation[e.buf] = (lint_generation[e.buf] or 0) + 1
         run_linters(e.buf, live_linter)
     end,
 })
@@ -50,7 +50,6 @@ vim.api.nvim_create_autocmd('BufWritePost', {
     desc = 'Run all nvim-lint linters after saving',
     group = lint_group,
     callback = function(e)
-        lint_generation[e.buf] = (lint_generation[e.buf] or 0) + 1
         run_linters(e.buf)
     end,
 })
@@ -60,17 +59,14 @@ vim.api.nvim_create_autocmd({ 'TextChanged', 'InsertLeave' }, {
     group = lint_group,
     callback = function(e)
         local bufnr = e.buf
-        lint_generation[bufnr] = (lint_generation[bufnr] or 0) + 1
-        local generation = lint_generation[bufnr]
-        vim.defer_fn(function()
-            if
-                lint_generation[bufnr] ~= generation
-                or not vim.api.nvim_buf_is_valid(bufnr)
-            then
-                return
+        -- A later edit, save or BufEnter supersedes this run
+        local timer
+        timer = vim.defer_fn(function()
+            if pending[bufnr] == timer then
+                run_linters(bufnr, live_linter)
             end
-            run_linters(bufnr, live_linter)
         end, 300)
+        pending[bufnr] = timer
     end,
 })
 

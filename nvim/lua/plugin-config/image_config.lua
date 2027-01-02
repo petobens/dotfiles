@@ -55,15 +55,21 @@ local function open_image_preview()
         return
     end
 
-    local sized = image.from_file(path, {})
+    local ok, preview = pcall(image.from_file, path, {
+        max_width_window_percentage = 100,
+        max_height_window_percentage = 100,
+    })
+    if not ok or not preview then
+        return vim.notify('Cannot preview image: ' .. path, vim.log.levels.WARN)
+    end
     local term_size = image_utils.term.get_size()
-    if not sized or not term_size then
+    if not term_size then
         return
     end
     local width, height = image_utils.math.adjust_to_aspect_ratio(
         term_size,
-        sized.image_width,
-        sized.image_height,
+        preview.image_width,
+        preview.image_height,
         math.floor(vim.o.columns * 0.7),
         math.floor(vim.o.lines * 0.7)
     )
@@ -71,6 +77,7 @@ local function open_image_preview()
     -- Back the image with a scratch float of its exact size so it sits on a
     -- solid backdrop instead of bleeding through the code buffer underneath
     local buf = vim.api.nvim_create_buf(false, true)
+    vim.bo[buf].bufhidden = 'wipe'
     local pdf = vim.fs.ext(path):lower() == 'pdf'
     local win = vim.api.nvim_open_win(buf, true, {
         relative = 'editor',
@@ -90,18 +97,16 @@ local function open_image_preview()
         )
     end
 
-    local preview = image.from_file(path, {
-        window = win,
-        buffer = buf,
-        max_width_window_percentage = 100,
-        max_height_window_percentage = 100,
+    preview.window, preview.buffer = win, buf
+    vim.api.nvim_create_autocmd('BufWipeout', {
+        buf = buf,
+        once = true,
+        desc = 'Clear the image when the preview closes',
+        callback = function()
+            preview:clear()
+        end,
     })
-
-    local function close()
-        preview:clear()
-        pcall(vim.api.nvim_win_close, win, true)
-    end
-    vim.keymap.set('n', { 'q', '<Esc>' }, close, {
+    vim.keymap.set('n', { 'q', '<Esc>' }, vim.cmd.close, {
         buf = buf,
         desc = 'Close image preview',
     })

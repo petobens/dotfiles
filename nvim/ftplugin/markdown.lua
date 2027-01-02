@@ -79,32 +79,36 @@ local function toggle_checklist()
 end
 
 ---- Pandoc
-local function convert_pandoc(extension)
-    local bufname = vim.api.nvim_buf_get_name(0)
-    local dir = vim.fs.dirname(bufname)
-    local base = vim.fs.basename(bufname):gsub('%.md$', '')
-    local output_file = vim.fs.joinpath(dir, base .. '.' .. extension)
+local function output_path(extension)
+    return vim.fn.expand('%:p:r') .. '.' .. extension
+end
 
+local function convert_pandoc(extension)
+    vim.cmd.update({ mods = { silent = true, noautocmd = true } })
     vim.notify('Converting markdown file with pandoc...', vim.log.levels.INFO)
-    vim.system({
-        'pandoc',
-        '-s',
-        '--number-sections',
-        '--variable=classoption=leqno',
-        '--variable=colorlinks',
-        '--variable=linkcolor=NavyBlue',
-        '--variable=citecolor=NavyBlue',
-        '--variable=urlcolor=NavyBlue',
-        bufname,
-        '-o',
-        output_file,
-    }, { text = true }, function(obj)
-        if obj.code == 0 then
-            vim.print('Converting markdown file with pandoc... done!')
-        else
-            vim.print(obj.stderr or 'Pandoc failed!')
-        end
-    end)
+    vim.system(
+        {
+            'pandoc',
+            '-s',
+            '--number-sections',
+            '--variable=classoption=leqno',
+            '--variable=colorlinks',
+            '--variable=linkcolor=NavyBlue',
+            '--variable=citecolor=NavyBlue',
+            '--variable=urlcolor=NavyBlue',
+            vim.api.nvim_buf_get_name(0),
+            '-o',
+            output_path(extension),
+        },
+        { text = true },
+        vim.schedule_wrap(function(obj)
+            if obj.code == 0 then
+                vim.print('Converting markdown file with pandoc... done!')
+            else
+                vim.notify(obj.stderr or 'Pandoc failed!', vim.log.levels.ERROR)
+            end
+        end)
+    )
 end
 
 ---- Zensical
@@ -166,11 +170,7 @@ vim.keymap.set('n', '<F9>', function()
 end, { buf = 0, desc = 'Convert markdown to HTML (pandoc)' })
 
 vim.keymap.set('n', '<Leader>vp', function()
-    vim.system({
-        'zathura',
-        '--fork',
-        vim.fs.normalize(vim.api.nvim_buf_get_name(0)):match('(.+)%.[^/]+$') .. '.pdf',
-    })
+    vim.system({ 'zathura', '--fork', output_path('pdf') })
 end, { buf = 0, desc = '[V]iew PDF [p]review in Zathura' })
 
 ---- Lists
