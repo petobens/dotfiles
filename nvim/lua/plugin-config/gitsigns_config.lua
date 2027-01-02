@@ -10,8 +10,38 @@ gitsigns.setup({
 
 -- Autocmds
 vim.api.nvim_create_autocmd('FileType', {
+    pattern = 'gitsigns-blame',
+    desc = 'Set up Gitsigns blame width and quit mapping',
+    callback = function(args)
+        -- Leave room for the gutter and the full commit date
+        vim.api.nvim_win_set_width(0, vim.api.nvim_win_get_width(0) + 6)
+
+        local win = vim.fn.win_getid(vim.fn.winnr('#'))
+        vim.keymap.set('n', 'q', function()
+            vim.cmd.close()
+            if not vim.api.nvim_win_is_valid(win) then
+                return
+            end
+            vim.api.nvim_set_current_win(win)
+            local source = vim.w[win].blame_source
+            vim.w[win].blame_source = nil
+            if
+                source
+                and source ~= vim.api.nvim_get_current_buf()
+                and vim.api.nvim_buf_is_valid(source)
+            then
+                vim.api.nvim_win_set_buf(win, source)
+            end
+        end, {
+            buf = args.buf,
+            desc = 'Close blame and return to the original file',
+        })
+    end,
+})
+
+vim.api.nvim_create_autocmd('FileType', {
     pattern = 'gitsigns-diff',
-    desc = 'Set up previews, highlight, and staging toggle in the Gitsigns diff panel',
+    desc = 'Set up navigation, previews and staging in the Gitsigns diff panel',
     callback = function(args)
         -- Match the Aerial outline. Gitsigns marks the opened file with QuickFixLine,
         -- which would otherwise cover part of the cursor line.
@@ -22,16 +52,38 @@ vim.api.nvim_create_autocmd('FileType', {
             desc = 'Toggle file or directory staging',
         })
 
+        -- Move without opening files. Tree rows are indented and directories end in /
+        local function move_file(flags)
+            local count = vim.v.count1
+            -- A backward search from mid-line would match the current file
+            vim.cmd.normal({ args = { '0' }, bang = true })
+            for _ = 1, count do
+                if vim.fn.search('^ .*[^/]$', flags) == 0 then
+                    break
+                end
+            end
+            vim.cmd.normal({ args = { 'zv' }, bang = true })
+        end
+
+        vim.keymap.set('n', 'j', function()
+            move_file('W')
+        end, { buf = args.buf, desc = 'Next changed file' })
+        vim.keymap.set('n', 'k', function()
+            move_file('bW')
+        end, { buf = args.buf, desc = 'Previous changed file' })
+
+        local preview_id = 0
         vim.api.nvim_create_autocmd('CursorMoved', {
             buf = args.buf,
             desc = 'Open the Gitsigns panel entry under the cursor',
             callback = function()
-                local line = vim.api.nvim_win_get_cursor(0)[1]
-                -- Wait until the cursor rests so holding j does not open every file
+                -- Ignore older previews even if the cursor returns to the same row
+                preview_id = preview_id + 1
+                local id = preview_id
                 vim.defer_fn(function()
                     if
-                        vim.api.nvim_get_current_buf() == args.buf
-                        and vim.api.nvim_win_get_cursor(0)[1] == line
+                        id == preview_id
+                        and vim.api.nvim_get_current_buf() == args.buf
                     then
                         -- Same as <S-CR>: open the file and keep focus in the panel
                         vim.fn.maparg('<S-CR>', 'n', false, true).callback()
@@ -89,6 +141,14 @@ vim.keymap.set('n', '[h', function()
 end, { expr = true, desc = 'Previous git hunk' })
 
 vim.keymap.set('n', '<Leader>hp', gitsigns.preview_hunk, { desc = '[H]unk [p]review' })
+
+vim.keymap.set('n', '<Leader>bL', function()
+    -- r and R recreate the blame panel but reuse the source window
+    vim.w.blame_source = vim.api.nvim_get_current_buf()
+    gitsigns.blame()
+end, {
+    desc = '[B]lame [L]ines: open Gitsigns blame',
+})
 
 vim.keymap.set('n', '<Leader>gm', function()
     gitsigns.blame_line({ full = true })
