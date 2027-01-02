@@ -446,7 +446,7 @@ function M.browse(chat, cwd, create_chat)
                 cwd and 'Worktree chats' or 'Open agents',
                 picker_helpers.CURRENT_MARKER
             ),
-            layout_config = { preview_width = 0.32 },
+            layout_config = { preview_width = 0.40 },
             finder = finder(),
             on_complete = {
                 function(picker)
