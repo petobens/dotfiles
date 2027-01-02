@@ -60,7 +60,7 @@ function __fzf_files
         case alt-g
             ig (path dirname "$files[1]")
         case '*'
-            "$EDITOR" $files
+            "$EDITOR" -- $files
     end
 end
 
@@ -140,13 +140,14 @@ function ig --description 'Search files with ripgrep and FZF'
     set -l paths $argv
     test (count $paths) -gt 0; or set paths .
     set -l escaped_paths (string join ' ' (string escape -- $paths))
-    set -l reload "test -n {q} && rg --smart-case --vimgrep --no-heading --color=always --colors=path:none --colors=line:none --colors=column:none --trim -- {q} $escaped_paths | sed 's/^/󰈔 /'"
-    set -l out (fzf --ansi --disabled --multi --delimiter=: \
+    # Colons occur in filenames as well as in the matched text
+    set -l reload "test -n {q} && rg --smart-case --vimgrep --field-match-separator='\\t' --no-heading --color=always --colors=path:none --colors=line:none --colors=column:none --trim -- {q} $escaped_paths | sed 's/^/󰈔 /'"
+    set -l out (fzf --ansi --disabled --multi --with-shell='fish -c' --delimiter='\t' \
         --border-label='Live Grep' --header='enter=open, A-r=refine search' \
         --bind="start:reload:$reload || true" \
         --bind="change:reload:sleep 0.1; $reload || true" \
         --bind='alt-r:unbind(change,alt-r)+change-border-label(Find Word)+enable-search+clear-query' \
-        --preview='bat --highlight-line {2} $(printf %s {1} | sed "s/^[^ ]* //")' \
+        --preview='bat --highlight-line {2} -- (string replace -r "^[^ ]* " "" -- {1})' \
         --preview-window='+{2}-/2')
     or return
     test (count $out) -gt 0; or return 1
@@ -156,9 +157,9 @@ function ig --description 'Search files with ripgrep and FZF'
     for result in $out
         set result (string replace -ra '\x1b\[[0-9;]*m' '' -- "$result")
         set result (__fzf_path "$result")
-        set -l fields (string split -m 2 : "$result")
-        set -l file (path resolve "$fields[1]")
-        set -a files "$file"
+        set -l fields (string split -m 2 \t -- "$result")
+        string match -qr '^[0-9]+$' -- "$fields[2]"; or return 1
+        set -a files (path resolve -- "$fields[1]")
         set -a edit_commands "argument $(count $files)" "$fields[2]"
     end
     # Use one command argument; Neovim accepts at most ten -c/+cmd arguments
@@ -197,7 +198,7 @@ function ll --description 'Browse the current directory with FZF'
     if test -d "$selected"
         builtin cd "$selected"
     else
-        "$EDITOR" "$selected"
+        "$EDITOR" -- "$selected"
     end
 end
 

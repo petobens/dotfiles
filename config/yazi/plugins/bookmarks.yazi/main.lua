@@ -1,31 +1,47 @@
--- luacheck: globals ya cx
+-- luacheck: globals ya cx fs Url
 
 local get_cwd = ya.sync(function()
     return tostring(cx.active.current.cwd)
 end)
 
-local get_state = ya.sync(function(state)
-    return state.bookmarks, state.path
+local get_options = ya.sync(function(state)
+    return state.options
 end)
 
-local set_bookmark = ya.sync(function(state, key, path)
-    state.bookmarks[key] = path
-end)
+-- Other Yazi windows can change the file while this one is open
+local function read()
+    local options = get_options()
+    local bookmarks = options.bookmarks or {}
+    local file, err, code = io.open(options.path, 'r')
+    if file then
+        for line in file:lines() do
+            local key, path = line:match('^(.)\t(.+)$')
+            if key then
+                bookmarks[key] = path
+            end
+        end
+        file:close()
+    elseif code ~= 2 then -- Only a missing file is safe to create
+        error(err)
+    end
+    return bookmarks, options.path
+end
 
 local function write(path, bookmarks)
-    local file = io.open(path, 'w')
-    if not file then
-        return
-    end
     local keys = {}
     for key in pairs(bookmarks) do
         keys[#keys + 1] = key
     end
     table.sort(keys)
+    -- Replace the previous file only after the complete list is on disk
+    assert(fs.create('dir_all', Url(path).parent))
+    local tmp = path .. '.' .. os.getenv('YAZI_ID')
+    local file = assert(io.open(tmp, 'w'))
     for _, key in ipairs(keys) do
-        file:write(string.format('%s\t%s\n', key, bookmarks[key]))
+        assert(file:write(string.format('%s\t%s\n', key, bookmarks[key])))
     end
-    file:close()
+    assert(file:close())
+    assert(os.rename(tmp, path))
 end
 
 local function jump(bookmarks)
@@ -42,7 +58,7 @@ local function jump(bookmarks)
     end
 end
 
-local function save(path)
+local function save()
     local candidates = {}
     local keys = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
     for i = 1, #keys do
@@ -53,35 +69,22 @@ local function save(path)
     if not choice then
         return
     end
-    local key = candidates[choice].on
+    local bookmarks, path = read()
     local cwd = get_cwd()
-    set_bookmark(key, cwd)
-    local updated = get_state()
-    write(path, updated)
+    assert(not cwd:find('\n'), 'Bookmark paths cannot contain line breaks')
+    bookmarks[candidates[choice].on] = cwd
+    write(path, bookmarks)
 end
 
 return {
     setup = function(state, options)
-        state.path = options.path
-        state.bookmarks = options.bookmarks or {}
-        local file = io.open(state.path, 'r')
-        if file then
-            for line in file:lines() do
-                local key, path = line:match('^(.)\t(.+)$')
-                if key and path then
-                    state.bookmarks[key] = path
-                end
-            end
-            file:close()
-        end
-        write(state.path, state.bookmarks)
+        state.options = options
     end,
     entry = function(_, job)
-        local bookmarks, path = get_state()
         if job.args[1] == 'save' then
-            save(path)
+            save()
         elseif job.args[1] == 'jump' then
-            jump(bookmarks)
+            jump(read())
         end
     end,
 }

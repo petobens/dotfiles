@@ -259,7 +259,7 @@ function yazi --description 'Run Yazi and change to its final directory'
         if not test -d "$config_home/yazi/plugins/$plugin.yazi"
             set -l state_home "$HOME/.local/state"
             set -q XDG_STATE_HOME; and set state_home "$XDG_STATE_HOME"
-            command mkdir -p "$state_home/yazi"
+            command mkdir -p "$state_home/yazi"; or return
             if test -f "$package_file"; and string match -q "use = \"$package\"" <"$package_file"
                 command ya pkg upgrade "$package"; or return
             else
@@ -268,7 +268,7 @@ function yazi --description 'Run Yazi and change to its final directory'
         end
     end
 
-    set -l tmp (mktemp -t yazi-cwd.XXXXXX)
+    set -l tmp (mktemp -t yazi-cwd.XXXXXX); or return
     command yazi $argv --cwd-file="$tmp"
     set -l yazi_status $status
     if read -z cwd <"$tmp"; and test -n "$cwd"; and test "$cwd" != "$PWD"
@@ -299,12 +299,12 @@ end
 
 # Remote access helpers
 function nfssh --description 'SSH into the Flor Synology'
-    set -lx SSHPASS (pass show -o synology/synology-flor/flor)
+    set -lx SSHPASS (pass show -o synology/synology-flor/flor); or return
     sshpass -e ssh synology-flor -t 'cd /volume1/Shared-DS220; bash --login'
 end
 
 function npssh --description 'SSH into the DS220 Synology'
-    set -lx SSHPASS (pass show -o synology/synology-ds/petobens)
+    set -lx SSHPASS (pass show -o synology/synology-ds/petobens); or return
     sshpass -e ssh synology -t 'cd /volume1/Shared-DS220; bash --login'
 end
 

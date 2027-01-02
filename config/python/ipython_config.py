@@ -8,7 +8,6 @@ import IPython
 import prompt_toolkit
 from IPython.terminal import prompts
 from prompt_toolkit.application import get_app
-from prompt_toolkit.application.current import get_app as get_current_app
 from prompt_toolkit.key_binding.vi_state import InputMode, ViState
 from prompt_toolkit.styles.pygments import pygments_token_to_classname
 from prompt_toolkit.styles.style import Style
@@ -40,7 +39,7 @@ c.TerminalIPythonApp.display_banner = False
 def get_input_mode(self: ViState) -> InputMode:
     """Get input mode and reduce input flush timeout."""
     # https://github.com/prompt-toolkit/python-prompt-toolkit/issues/192#issuecomment-557800620
-    app = get_current_app()
+    app = get_app()
     app.ttimeoutlen = 0.01
     app.timeoutlen = 0.2
     return self._input_mode  # ty: ignore[missing-attribute]
@@ -51,6 +50,9 @@ def set_input_mode(self: ViState, mode: InputMode) -> None:
 
     See: https://github.com/jonathanslenders/python-prompt-toolkit/issues/192
     """
+    self._input_mode = mode  # ty: ignore[missing-attribute]
+    if not sys.stdout.isatty():
+        return
     shape = {InputMode.NAVIGATION: 2, InputMode.REPLACE: 4}.get(mode, 6)
     raw = f"\x1b[{shape} q"
     if hasattr(sys.stdout, "_cli"):
@@ -59,7 +61,6 @@ def set_input_mode(self: ViState, mode: InputMode) -> None:
         out = sys.stdout.write
     out(raw)
     sys.stdout.flush()
-    self._input_mode = mode  # ty: ignore[missing-attribute]
 
 
 # Patch prompt_toolkit's ViState, which has no _input_mode attribute
@@ -69,17 +70,15 @@ ViState.input_mode = property(get_input_mode, set_input_mode)  # ty: ignore[inva
 
 def _get_branch() -> str:
     try:
-        branch = "  " + (
-            subprocess.check_output(
-                ["git", "branch", "--show-current"], stderr=subprocess.DEVNULL
-            )
-            .decode("utf-8")
-            .replace("\n", "")
-        )
-
+        branch = subprocess.check_output(
+            ["git", "branch", "--show-current"],
+            stderr=subprocess.DEVNULL,
+            text=True,
+            errors="replace",
+        ).strip()
     except (OSError, subprocess.CalledProcessError):
-        branch = ""
-    return branch
+        return ""
+    return f"  {branch}" if branch else ""
 
 
 class MyPrompt(prompts.Prompts):
@@ -102,7 +101,7 @@ class MyPrompt(prompts.Prompts):
         if branch:
             inprompt.append((Token.Prompt, f"{branch} "))
             inprompt.append((Token.PromptNum, ""))
-        inprompt.append((Token.Generic.Heading, f"  {Path().absolute().stem} "))
+        inprompt.append((Token.Generic.Heading, f"  {Path.cwd().name or '/'} "))
         inprompt.append(
             (
                 (
@@ -209,7 +208,7 @@ c.TerminalInteractiveShell.highlighting_style_overrides = {
     # Prompt stuff (we abuse the token class for this)
     Token.OutPrompt: f"bg:{light_blue} {black} bold",  # insert mode
     Token.Generic.Prompt: f"bg:{green} {black} bold",  # normal mode
-    Token.Generic.Emph: f"bg:{count_bg} {light_blue}",  # insert righ separator
+    Token.Generic.Emph: f"bg:{count_bg} {light_blue}",  # insert right separator
     Token.Generic.Strong: f"bg:{count_bg} {green}",  # normal right separator
     Token.Generic.Deleted: f"bg:{count_bg} {count_fg} bold",  # execution count
     Token.OutPromptNum: f"bg:{special_grey} {count_bg}",  # execution right separator w/branch
