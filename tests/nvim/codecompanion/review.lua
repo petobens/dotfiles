@@ -329,9 +329,44 @@ review.toggle(source)
 finish(source, 'Implemented')
 assert(row(source).elapsed == '', 'waiting chat shows its previous completion')
 finish(partner, 'Change ready')
+assert(source._turn_started)
+source._turn_started = vim.uv.now() - 746000
+assert(row(source).elapsed == '12:26')
 finish(source, 'Change ready')
 check_states(nil, nil)
 assert(row(source).status == 'done', 'missing focused completion')
+-- A centered footer loses the chat number if the usage details push it past the border
+do
+    local usage = require('plugin-config.codecompanion.helpers').usage
+    local get, model, context =
+        usage.get, state.get_chat_model_effort_label, state.format_context_usage
+    local dir, cycle = source.opts.cwd, source.cycle
+    source.opts.cwd, source.cycle = '/private/dotfiles', 25
+    usage.get = function()
+        return { window = '7d', pct = 12, reset = 'Fri 09:38' }
+    end
+    state.get_chat_model_effort_label = function()
+        return 'gpt-6.3-astra (M)'
+    end
+    state.format_context_usage = function()
+        return '77.0% (199.1k)'
+    end
+    local win = source.ui.winnr
+    local original_width = vim.api.nvim_win_get_width(win)
+    for _, width in ipairs({ 97, 90, 80, 65, 97 }) do
+        vim.api.nvim_win_set_width(win, width)
+        vim.api.nvim_exec_autocmds('WinResized', {})
+        local footer = vim.api.nvim_win_get_config(win).footer[1][1]
+        assert(vim.fn.strdisplaywidth(footer) <= width - 2, footer)
+        assert((footer:find('25 (12:26)', 1, true) ~= nil) == (width >= 90), footer)
+        assert((footer:find('private/dotfiles', 1, true) ~= nil) == (width >= 80), footer)
+        assert(footer:find('7d 12% (Fri 09:38)', 1, true), footer)
+    end
+    usage.get, state.get_chat_model_effort_label, state.format_context_usage =
+        get, model, context
+    source.opts.cwd, source.cycle = dir, cycle
+    vim.api.nvim_win_set_width(win, original_width)
+end
 
 -- Only background cancellations should draw the user back to a chat
 source.current_request = {}

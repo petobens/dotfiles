@@ -118,6 +118,14 @@ function M.state.set_turn_state(bufnr, state)
     end
 end
 
+function M.state.turn_duration(chat)
+    local start = chat and chat._turn_started
+    if start then
+        local seconds = math.floor((vim.uv.now() - start) / 1000)
+        return string.format('%d:%02d', math.floor(seconds / 60), seconds % 60)
+    end
+end
+
 function M.state.superscript(number)
     local formatted = tostring(number):gsub('%d', superscript_digits)
     return formatted
@@ -647,9 +655,12 @@ function M.usage.refresh(name, cb)
         if not pct then
             window, pct = out:match(label .. '%s+(%d+[hd]):%s+([%d%.]+)')
         end
-        if pct then
-            usage_cache[name] = { pct = tonumber(pct), reset = reset, window = window }
-        end
+        usage_cache[name] = {
+            pct = tonumber(pct),
+            reset = reset,
+            window = window,
+            cached = out:find('(cached)', 1, true) ~= nil,
+        }
         if cb then
             vim.schedule(cb)
         end

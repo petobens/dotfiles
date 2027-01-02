@@ -15,7 +15,7 @@ claude_usage() {
 }
 
 print_claude_usage() {
-    local exp j now_ms pct reset reset7 sid
+    local exp j now_ms pct reset reset7 sid cached=''
 
     if [ -z "$(jq -r '.claudeAiOauth.accessToken // empty' "$cred" 2> /dev/null)" ]; then
         printf '\033[1;34mClaude\033[0m  unavailable (not logged in)\n'
@@ -38,13 +38,29 @@ print_claude_usage() {
         pct=$(jq -r '.five_hour.utilization // empty' <<< "$j" 2> /dev/null)
     fi
 
+    # Claude Code may have a recent reading even when the usage API throttles us
+    if [ -z "$pct" ]; then
+        j=$(jq -c '
+            .oauthAccount.accountUuid as $account | .cachedUsageUtilization
+            | select($account and .accountUuid == $account)
+            | (now - .fetchedAtMs / 1000) as $age
+            | select($age >= 0 and $age < 900)
+            | .utilization
+            | select(all(.five_hour, .seven_day;
+                (.utilization | type) == "number" and
+                (.resets_at | sub("(\\.[0-9]+)?(Z|\\+00:00)$"; "Z") | fromdateiso8601) > now))
+        ' "$HOME/.claude/.config.json" 2> /dev/null)
+        pct=$(jq -r '.five_hour.utilization // empty' <<< "$j")
+        cached=' (cached)'
+    fi
+
     if [ -n "$pct" ]; then
         reset=$(jq -r '.five_hour.resets_at // empty' <<< "$j" 2> /dev/null)
         reset=$(date -d "$reset" +'%H:%M' 2> /dev/null)
         reset7=$(jq -r '.seven_day.resets_at // empty' <<< "$j" 2> /dev/null)
         reset7=$(date -d "$reset7" +'%a %H:%M' 2> /dev/null)
-        printf '\033[1;34mClaude\033[0m  5h: %5.1f%% (resets %s)  |  7d: %5.1f%% (resets %s)\n' \
-            "$pct" "$reset" "$(jq -r '.seven_day.utilization' <<< "$j" 2> /dev/null)" "$reset7"
+        printf '\033[1;34mClaude\033[0m  5h: %5.1f%% (resets %s)  |  7d: %5.1f%% (resets %s)%s\n' \
+            "$pct" "$reset" "$(jq -r '.seven_day.utilization' <<< "$j" 2> /dev/null)" "$reset7" "$cached"
     else
         printf '\033[1;34mClaude\033[0m  unavailable\n'
     fi

@@ -79,22 +79,49 @@ local function chat_footer(chat)
         table.insert(parts, ' Plan')
     end
     local cwd = cwd_footer(chat)
+    local cwd_index = #parts + 1
     if cwd ~= '' then
         table.insert(parts, ' ' .. cwd)
     end
-    table.insert(parts, string.format(' %d', state_helpers.get_cycle_count(chat)))
-    table.insert(parts, string.format(' %s', state_helpers.format_context_usage(chat)))
-    if adapter then
-        local usage = usage_helpers.get(adapter.name)
-        if usage then
-            local label = string.format(' %s %.0f%%', usage.window, usage.pct)
-            if usage.reset then
-                label = label .. ' (' .. usage.reset .. ')'
-            end
-            table.insert(parts, label)
-        end
+    local turns = string.format(' %d', state_helpers.get_cycle_count(chat))
+    if chat._last_duration then
+        turns = turns .. ' (' .. chat._last_duration .. ')'
     end
-    return table.concat(parts, ' · ')
+    local turns_index = #parts + 1
+    table.insert(parts, turns)
+    table.insert(parts, string.format(' %s', state_helpers.format_context_usage(chat)))
+    local usage = adapter and usage_helpers.get(adapter.name)
+    if usage and usage.pct then
+        local pct = string.format('%s%.0f%%', usage.cached and '~' or '', usage.pct)
+        table.insert(parts, ' ' .. usage.window .. ' ' .. pct)
+    elseif usage then
+        table.insert(parts, ' n/a')
+    end
+
+    -- Neovim clips the chat number first when a centered footer overflows
+    local width = vim.api.nvim_win_get_width(chat.ui.winnr)
+    local reset = usage and usage.reset and ' (' .. usage.reset .. ')' or ''
+    local footer = table.concat(parts, ' · ') .. reset
+    if vim.fn.strdisplaywidth(footer) <= width then
+        return footer
+    end
+    -- Tighten spacing before dropping any information
+    for i, part in ipairs(parts) do
+        parts[i] = part:gsub(' ', '', 1)
+    end
+    footer = table.concat(parts, ' ') .. reset
+    if vim.fn.strdisplaywidth(footer) > width then
+        table.remove(parts, turns_index)
+        footer = table.concat(parts, ' ') .. reset
+    end
+    if cwd ~= '' and vim.fn.strdisplaywidth(footer) > width then
+        table.remove(parts, cwd_index)
+        footer = table.concat(parts, ' ') .. reset
+    end
+    if vim.fn.strdisplaywidth(footer) <= width then
+        return footer
+    end
+    return truncate(table.concat(parts, ' '), width)
 end
 
 -- Window refresh
@@ -109,12 +136,14 @@ local function refresh_chat_footer(bufnr)
     })
 end
 
-local function refresh_all_chat_titles()
+local function refresh_all_chat_titles(event)
     state_helpers.for_each_open_chat(function(chat)
         -- Hidden chats can retain a window ID now used by another chat
         if chat.ui:is_visible() then
             vim.api.nvim_win_set_config(chat.ui.winnr, {
                 title = chat_title(chat),
+                footer = event and event.event == 'WinResized' and chat_footer(chat)
+                    or nil,
             })
         end
     end)
@@ -125,8 +154,14 @@ local function refresh_chat_usage(bufnr)
     if not chat or not chat.adapter then
         return
     end
-    usage_helpers.refresh(chat.adapter.name, function()
-        refresh_chat_footer(bufnr)
+    local name = chat.adapter.name
+    usage_helpers.refresh(name, function()
+        -- The user may have switched chats while the shared request was in flight
+        state_helpers.for_each_open_chat(function(other)
+            if other.adapter and other.adapter.name == name then
+                refresh_chat_footer(other.bufnr)
+            end
+        end)
     end)
 end
 
@@ -281,6 +316,8 @@ function M.setup()
                     chat._title_refresh = nil
                     chat._acp_restored_messages = nil
                     chat._last_turn = nil
+                    chat._last_duration = nil
+                    chat._turn_started = nil
                     local state = get_turn_state(bufnr)
                     if state == 'ready' or state == 'stopped' then
                         set_turn_state(bufnr, nil)
@@ -307,7 +344,7 @@ function M.setup()
 
     vim.api.nvim_create_autocmd('WinResized', {
         group = group,
-        desc = 'Refresh CodeCompanion chat titles after resize',
+        desc = 'Refresh CodeCompanion chat titles and footers after resize',
         callback = refresh_all_chat_titles,
     })
 
@@ -454,7 +491,13 @@ function M.setup()
         desc = 'Remember when and how the last chat turn ended',
         callback = function(e)
             local chat = codecompanion.buf_get_chat(e.data.bufnr)
+            -- Only user turns fire this callback, so tool requests keep the same start
+            chat:add_callback('on_before_submit', function(c)
+                c._turn_started = vim.uv.now()
+            end)
             chat:add_callback('on_completed', function(c, data)
+                c._last_duration = state_helpers.turn_duration(c)
+                c._turn_started = nil
                 c._last_turn = { at = os.time(), status = data.status }
             end)
         end,
@@ -470,7 +513,6 @@ function M.setup()
                 return
             end
 
-            vim.b[bufnr].codecompanion_turn_started = vim.uv.now()
             set_turn_state(bufnr, 'running')
             refresh_all_chat_titles()
             start_spinner(bufnr)

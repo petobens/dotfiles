@@ -148,17 +148,12 @@ local function progress(chat)
     )
 end
 
-local function elapsed(bufnr, status, last)
-    if status ~= 'running' and status ~= 'attention' then
-        return last and status ~= 'waiting' and utils.make_relative(last.at) .. ' ago'
-            or ''
+local function elapsed(chat, status)
+    if status == 'running' or status == 'attention' then
+        return state_helpers.turn_duration(chat) or ''
     end
-    local start = vim.b[bufnr].codecompanion_turn_started
-    if not start then
-        return ''
-    end
-    local seconds = math.floor((vim.uv.now() - start) / 1000)
-    return string.format('%d:%02d', math.floor(seconds / 60), seconds % 60)
+    local last = chat and chat._last_turn
+    return last and status ~= 'waiting' and utils.make_relative(last.at) .. ' ago' or ''
 end
 
 local function chat_entries(current_chat)
@@ -188,7 +183,7 @@ local function chat_entries(current_chat)
             cwd = chat and chat.opts and chat.opts.cwd,
             status = status or 'idle',
             finished_at = finished_at,
-            elapsed = elapsed(entry.bufnr, status, last),
+            elapsed = elapsed(chat, status),
             progress = progress(chat),
         }
     end
