@@ -90,8 +90,10 @@ function M.resize(delta)
             end
         end
 
+        -- Keep the opposite edge fixed when shrinking past the minimum size
+        local shift = side == 'start' and math.min(delta[axis], window.size[axis] - 1)
+            or delta[size]
         -- Stop before the smallest neighbor would collapse
-        local shift = side == 'start' and delta[axis] or delta[size]
         for _, neighbor in ipairs(neighbors) do
             if side == 'start' then
                 shift = math.max(shift, 1 - neighbor.size[axis])

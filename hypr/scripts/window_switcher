@@ -45,9 +45,10 @@ selection=$(hyprctl clients -j | jq -r --argjson workspace "$workspace" \
     ($class | sub("^(brave|edge)-"; "") | split(".")[0]) as $web_app |
     (([.tags[]? | rtrimstr("*") | $icons[.]] | map(select(. != null))[0])
         // $icons[$class] // $icons[$web_app] // $class) as $icon |
-    "\(.address)\t[\(.workspace.name)] \(.class): \(.title)\u0000icon\u001f\($icon)"' |
-    rofi -dmenu -display-columns 2 -selected-row "$selected_row" \
+    ("[\(.workspace.name)] \(.class): \(.title)" | gsub("[[:cntrl:]]"; " ")) as $label |
+    "\(.address)\t\($label)\u0000icon\u001f\($icon)"' |
+    rofi -dmenu -no-custom -display-columns 2 -selected-row "$selected_row" \
         -kb-accept-entry '!Alt-Tab,Return' -kb-row-down 'Alt+Tab,Ctrl-n,Down,Ctrl-j' \
-        -kb-row-up 'Ctrl-p,Shift+ISO_Left_Tab,Up,Ctrl-k' -p 'window')
+        -kb-row-up 'Ctrl-p,Shift+ISO_Left_Tab,Up,Ctrl-k' -p 'window') || exit 0
 [[ -n $selection ]] || exit 0
 "$HOME/.config/hypr/scripts/focus_window" "${selection%%$'\t'*}"

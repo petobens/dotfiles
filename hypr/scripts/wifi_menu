@@ -26,7 +26,7 @@ fi
 # Waybar status
 if [[ ${1:-} == --status ]]; then
     signal=$(nmcli --colors no --terse --fields IN-USE,SIGNAL \
-        device wifi list --rescan no | awk -F: '$1 == "*" { print $2; exit }')
+        device wifi list --rescan no | awk -F: '$1 == "*" && !found { print $2; found = 1 }')
     if [[ -n $signal ]]; then
         jq -cn --arg text " $signal%" --argjson percentage "$signal" \
             '{text: $text, percentage: $percentage, alt: "connected", class: "connected"}'
@@ -58,7 +58,7 @@ list_networks() {
     # Keep the connected reading from before the scan, which briefly changes it
     connected=$(nmcli --colors no --terse --escape no \
         --fields IN-USE,SIGNAL,SECURITY,DEVICE,SSID device wifi list --rescan no |
-        awk '/^\*/ { print; exit }')
+        awk '/^\*/ && !found { print; found = 1 }')
     IFS=: read -r _ connected_signal _ connected_device connected_ssid <<< "$connected"
 
     # Reuse NetworkManager's results for a minute while keeping connection state live

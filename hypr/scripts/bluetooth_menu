@@ -236,7 +236,7 @@ notify-send -t 1500 -i bluetooth 'Bluetooth' "Connecting to $name..."
 if ! output=$(btctl --timeout 20 connect "$mac"); then
     fail "${output:-Could not connect $name}"
 fi
-if ! btctl info "$mac" | grep -q 'Connected: yes'; then
+if ! info=$(btctl info "$mac") || ! grep -q '^[[:space:]]*Connected: yes$' <<< "$info"; then
     fail "Connection to $name did not complete. Wake the device and retry."
 fi
 notify-send -t 2000 -i bluetooth 'Bluetooth connected' "$name"

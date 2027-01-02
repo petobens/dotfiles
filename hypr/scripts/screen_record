@@ -8,12 +8,14 @@ state="${XDG_RUNTIME_DIR:?}/hypr-screen-record"
 directory="$HOME/Videos/Recordings"
 
 # Stop and finalize an active recording
-if [[ -f $state ]]; then
-    read -r pid video format < "$state"
+if [[ -f $state ]] && read -r pid recording < "$state"; then
+    video=${recording% *}
+    format=${recording##* }
     rm -f "$state"
     # Match the output path so stale state cannot signal a reused PID
-    if kill -0 "$pid" 2> /dev/null &&
-        tr '\0' '\n' < "/proc/$pid/cmdline" | grep -Fxq -- "$video"; then
+    if [[ $pid =~ ^[1-9][0-9]*$ && $video == "$directory/"*.mp4 ]] &&
+        kill -0 "$pid" 2> /dev/null &&
+        grep -zFxq -- "$video" "/proc/$pid/cmdline"; then
         # wf-recorder only finalizes the file on SIGINT
         kill -INT "$pid"
         while kill -0 "$pid" 2> /dev/null; do

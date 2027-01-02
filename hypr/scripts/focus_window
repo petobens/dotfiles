@@ -20,14 +20,16 @@ if [[ $address == tag:* ]]; then
         first(.[] | select(any(.tags[]?; . == $tag or . == ($tag + "*")))).address // empty
     ' <<< "$clients")
 fi
-[[ -n $address ]] || exit 0
+[[ $address =~ ^0x[[:xdigit:]]+$ ]] || exit 0
+workspace=$(jq -r --arg address "$address" \
+    'first(.[] | select(.address == $address)).workspace.id // empty' <<< "$clients")
+[[ -n $workspace ]] || exit 0
 
 # Floating windows can cover fullscreen peers without clearing their fullscreen state
 while IFS= read -r fullscreen_address; do
     hyprctl dispatch "hl.dsp.window.fullscreen_state({ internal = 0, client = 0, action = 'set', window = 'address:$fullscreen_address' })"
-done < <(jq -r --arg address "$address" '
-    first(.[] | select(.address == $address)).workspace.id as $workspace
-    | .[]
+done < <(jq -r --arg address "$address" --argjson workspace "$workspace" '
+    .[]
     | select(.workspace.id == $workspace and .address != $address and .fullscreen == 2)
     | .address
 ' <<< "$clients")

@@ -149,6 +149,8 @@ local function configure_monitor(name, position, mirror)
     -- The G7 DP input often stays black at 120 Hz through the dock
     if
         monitor.name
+        and monitor.width > 0
+        and monitor.height > 0
         and monitor.description:match('^Samsung Electric Company Odyssey G75F ')
     then
         mode = string.format('%dx%d@60', monitor.width, monitor.height)
