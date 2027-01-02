@@ -808,6 +808,23 @@ CodeCompanion sets `CODEX_PATH=/usr/bin/codex` so `codex-acp` uses the CLI
 updated by `yay`. Its bundled CLI can lag behind and reject new models.
 After an upgrade, restart Neovim and open a fresh Codex chat.
 
+To build a Docker image when creating a worktree in CodeCompanion, opt in
+from a trusted repository. For example, run this in pytemplate (use
+`firmnomics` for that project).
+
+```bash
+git config --local worktree.dockerProject pytemplate
+```
+
+Open the worktree picker with `<Leader>gt`. `Alt+n` opens a chat and runs
+`just image` in the new checkout if `docker_image` matches the project name
+followed by `:wt-` and the SHA-256 hash of the checkout path. Wait for the
+Docker notification before using `just run` or `just test`. Retry a failed
+build with `just image`. `Alt+d` removes the tag after Git removes the tree.
+The agent and editor still run on the host. Other repositories keep the
+usual Git workflow. To disable automatic builds and cleanup, run
+`git config --local --unset worktree.dockerProject` in the repository.
+
 If TeX Live reports an older local release, follow the
 [yearly upgrade instructions](https://tug.org/texlive/upgrade.html),
 preserving `~/texmf`, then rerun `./setup/install.sh --latex` to apply the

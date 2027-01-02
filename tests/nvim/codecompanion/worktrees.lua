@@ -471,4 +471,77 @@ vim.fn.confirm = confirm
 vim.cmd.bdelete(linked .. '/base')
 api.nvim_set_current_buf(source)
 vim.cmd.bdelete()
+
+-- Build from the new checkout and release only its tag after successful removal
+do
+    local path = main .. '-docker-test'
+    local image = 'example:wt-' .. vim.fn.sha256(path)
+    local log = tmp .. '/images'
+    local old_path = vim.env.PATH
+    vim.fn.writefile({ '#!/bin/sh', 'echo "$@" >> "' .. log .. '"' }, tmp .. '/docker')
+    vim.fn.setfperm(tmp .. '/docker', 'rwx------')
+    vim.env.PATH = tmp .. ':' .. old_path
+    vim.cmd.edit(main .. '/base')
+    local function create(branch)
+        local input, opened = vim.ui.input
+        vim.ui.input = function(_, submit)
+            submit(branch)
+        end
+        select_feature(function(dir)
+            opened = dir
+        end)
+        vim.fn.maparg('<A-n>', 'i', false, true).callback()
+        vim.ui.input = input
+        assert(opened == main .. '-' .. branch:gsub('/', '-'))
+    end
+
+    -- A missing recipe must not cause just to evaluate a parent directory's file
+    git(main, 'config', 'worktree.dockerProject', 'example')
+    vim.fn.writefile({ 'docker_image := `docker parent`' }, tmp .. '/justfile')
+    create('missing')
+    assert(not vim.uv.fs_stat(log))
+
+    vim.fn.writefile({
+        [[docker_image := "example:wt-" + sha256(justfile_directory())]],
+        'image:',
+        '    docker build -t {{docker_image}} .',
+    }, main .. '/justfile')
+    git(main, 'add', 'justfile')
+    git(main, 'commit', '-qm', 'Docker recipe')
+    local notify, ready = vim.notify, false
+    vim.notify = function(message)
+        ready = message == 'Docker ready in ' .. path
+    end
+    create('docker/test')
+    assert(
+        vim.wait(2000, function()
+            return ready
+        end),
+        'expected a checkout-specific image build'
+    )
+    vim.notify = notify
+    assert(vim.fn.readfile(log)[1] == 'build -t ' .. image .. ' .')
+    local tree_picker = select_feature()
+    for i = 1, tree_picker.manager:num_results() do
+        tree_picker:set_selection(tree_picker:get_row(i))
+        if tree_picker:get_selection().value.path == path then
+            break
+        end
+    end
+    assert(tree_picker:get_selection().value.path == path)
+    local remove_tree = vim.fn.maparg('<A-d>', 'i', false, true).callback
+    vim.fn.writefile({ 'dirty' }, path .. '/dirty-file')
+    remove_tree()
+    assert(vim.uv.fs_stat(path))
+    vim.fn.delete(path .. '/dirty-file')
+    remove_tree()
+    assert(not vim.uv.fs_stat(path))
+    assert(vim.wait(2000, function()
+        return vim.fn.readfile(log)[2] == 'image rm ' .. image
+    end))
+    assert(#vim.fn.readfile(log) == 2)
+    actions.close(tree_picker.prompt_bufnr)
+    vim.cmd.bdelete(main .. '/base')
+    vim.env.PATH = old_path
+end
 vim.fn.delete(tmp, 'rf')

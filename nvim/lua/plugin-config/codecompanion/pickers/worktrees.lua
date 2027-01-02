@@ -355,6 +355,57 @@ local function attach_help(picker, prompt_bufnr, map)
     end, { desc = 'Toggle worktree help' })
 end
 
+-- Only trusted repositories opt in to running code from a new checkout
+local function worktree_image(main, path)
+    local project = git({
+        'config',
+        '--local',
+        '--default',
+        '',
+        '--get',
+        'worktree.dockerProject',
+    }, main)
+    if project and vim.trim(project) ~= '' then
+        return vim.trim(project) .. ':wt-' .. vim.fn.sha256(path)
+    end
+end
+
+local building = {}
+local function build_image(path, image)
+    if vim.fn.executable('just') == 0 then
+        return vim.notify('Install just to build ' .. image, vim.log.levels.WARN)
+    end
+    -- Older branches may still point at the shared latest tag
+    local check = { 'just', '-f', 'justfile', '--evaluate', 'docker_image' }
+    local tag = vim.system(check, { cwd = path }):wait()
+    if tag.code ~= 0 or vim.trim(tag.stdout) ~= image then
+        return vim.notify(
+            'Skipped Docker build. Check docker_image in ' .. path,
+            vim.log.levels.WARN
+        )
+    end
+    building[path] = true
+    vim.notify('Building Docker image for ' .. path)
+    vim.system(
+        { 'just', '-f', 'justfile', '--set', 'docker_image', image, 'image' },
+        { cwd = path, text = true },
+        vim.schedule_wrap(function(result)
+            building[path] = nil
+            if result.code == 0 then
+                vim.notify('Docker ready in ' .. path)
+            else
+                vim.notify(
+                    'Retry just image in '
+                        .. path
+                        .. '\n'
+                        .. vim.trim(result.stderr):sub(-1200),
+                    vim.log.levels.ERROR
+                )
+            end
+        end)
+    )
+end
+
 -- Picker setup
 function M.browse(create_chat)
     local chat = codecompanion.buf_get_chat(0)
@@ -460,6 +511,10 @@ function M.browse(create_chat)
                     -- Sibling directory, e.g. ~/repo-feat for branch feat
                     local path = main .. '-' .. branch:gsub('/', '-')
                     if git({ 'worktree', 'add', '-b', branch, path }, main) then
+                        local image = worktree_image(main, path)
+                        if image then
+                            build_image(path, image)
+                        end
                         create_chat(path)
                     end
                 end
@@ -550,6 +605,9 @@ function M.browse(create_chat)
             if path == main then
                 return vim.notify('The main checkout cannot be removed')
             end
+            if building[path] then
+                return vim.notify('Docker image is still building for ' .. path)
+            end
             if path == root then
                 local message = 'Remove the current worktree?\n' .. path
                 if vim.fn.confirm(message, '&Cancel\n&Remove', 1) ~= 2 then
@@ -562,6 +620,22 @@ function M.browse(create_chat)
             -- Let Git refuse dirty or locked worktrees
             if not git({ 'worktree', 'remove', path }, main) then
                 return
+            end
+            local image = worktree_image(main, path)
+            if image and vim.fn.executable('docker') == 1 then
+                vim.system(
+                    { 'docker', 'image', 'rm', image },
+                    { cwd = main },
+                    vim.schedule_wrap(function(result)
+                        -- A skipped or failed build may have left no image
+                        local err = vim.trim(result.stderr)
+                        if
+                            result.code ~= 0 and not err:find('No such image:', 1, true)
+                        then
+                            vim.notify(err, vim.log.levels.WARN)
+                        end
+                    end)
+                )
             end
             reviewed[path] = nil
             local message = 'Removed ' .. path
