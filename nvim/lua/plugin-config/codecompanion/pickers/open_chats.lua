@@ -1,3 +1,5 @@
+local u = require('utils')
+
 local codecompanion = require('codecompanion')
 local registry = require('codecompanion.interactions.shared.registry')
 
@@ -195,18 +197,41 @@ local function chat_entries(current_chat, cwd)
 end
 
 -- Fish wrappers can keep the shell as the foreground process group leader
-local function fish_agents()
-    local cmd = { 'ps', '-C', 'codex,claude', '-o', 'ppid=,pgid=,tpgid=,comm=' }
+local function foreground_agents()
+    local cmd = { 'ps', '-C', 'codex,claude', '-o', 'pid=,ppid=,pgid=,tpgid=,comm=' }
     local result = vim.system(cmd, { text = true }):wait(1000)
     local agents = {}
-    for parent, group, foreground, name in
-        result.stdout:gmatch('(%d+)%s+(%d+)%s+(%d+)%s+(%S+)')
+    for pid, parent, group, foreground, name in
+        result.stdout:gmatch('(%d+)%s+(%d+)%s+(%d+)%s+(%d+)%s+(%S+)')
     do
         if group == foreground then
-            agents[parent] = name
+            agents[parent] = { name = name, pid = pid }
         end
     end
     return agents
+end
+
+local function pane_status(command, pid, title)
+    if command == 'codex' then
+        -- Both blink phases indicate a prompt for input
+        title = title:gsub('^● ', '')
+        if title:find('^%[ [!.] %] Action Required') then
+            return 'attention'
+        end
+        local frame = vim.fn.strcharpart(title, 0, 1)
+        if frame ~= '' and ('⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'):find(frame, 1, true) then
+            return 'running'
+        end
+    else
+        -- Read the live process record without starting Claude on every refresh
+        local dir = vim.env.CLAUDE_CONFIG_DIR or vim.fs.normalize('~/.claude')
+        local text = u.read_file(dir .. '/sessions/' .. pid .. '.json')
+        local ok, session = pcall(vim.json.decode, text or '')
+        if ok and type(session) == 'table' and session.pid == tonumber(pid) then
+            return ({ busy = 'running', waiting = 'attention' })[session.status] or 'idle'
+        end
+    end
+    return 'idle'
 end
 
 -- A linked window can show the same pane in multiple sessions
@@ -216,6 +241,7 @@ local pane_format = table.concat({
     '#{pane_current_command}',
     '#S:#I.#P',
     '#{pane_current_path}',
+    '#{pane_title}',
 }, '\t')
 
 local function agent_entries(chat, cwd)
@@ -231,10 +257,13 @@ local function agent_entries(chat, cwd)
 
     local children
     for line in result.stdout:gmatch('[^\n]+') do
-        local pane, pid, command, location, path = unpack(vim.split(line, '\t'))
-        if command == 'fish' then
-            children = children or fish_agents()
-            command = children[pid]
+        local pane, pid, command, location, path, title = unpack(vim.split(line, '\t'))
+        if command == 'fish' or command == 'claude' then
+            children = children or foreground_agents()
+            local child = children[pid]
+            if child then
+                command, pid = child.name, child.pid
+            end
         end
         if command == 'codex' or command == 'claude' then
             entries[#entries + 1] = {
@@ -245,7 +274,7 @@ local function agent_entries(chat, cwd)
                 title = location,
                 display_title = location,
                 cwd = path,
-                status = 'idle',
+                status = pane_status(command, pid, title),
                 elapsed = '',
                 progress = '',
             }

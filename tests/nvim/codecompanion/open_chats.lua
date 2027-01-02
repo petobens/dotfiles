@@ -130,17 +130,24 @@ end
 -- The picker also works when all agents are outside Neovim
 local system = vim.system
 vim.env.TMUX = 'test'
+local config = vim.env.CLAUDE_CONFIG_DIR
+local dir = vim.fn.tempname()
+vim.env.CLAUDE_CONFIG_DIR = dir
+vim.fn.mkdir(dir .. '/sessions', 'p')
+local session = dir .. '/sessions/41.json'
+vim.fn.writefile({ '{"pid":41,"status":"waiting"}' }, session)
 local panes = table.concat({
-    '$1:@1.%2\t20\tfish\tdev:1.1\t/tmp',
-    '$1:@2.%3\t30\tcodex\tdev:2.1\t/tmp/my repo',
-    '$2:@3.%4\t40\tfish\tother:1.2\t/tmp',
-    '$3:@3.%4\t40\tfish\tlinked:1.2\t/tmp',
+    '$1:@1.%2\t20\tfish\tdev:1.1\t/tmp\tfish',
+    '$1:@2.%3\t30\tcodex\tdev:2.1\t/tmp/my repo\t⠋ Working',
+    '$2:@3.%4\t40\tfish\tother:1.2\t/tmp\tClaude',
+    '$3:@3.%4\t40\tfish\tlinked:1.2\t/tmp\tClaude',
+    '$4:@4.%5\t50\tclaude\tdev:3.1\t/tmp\tClaude',
 }, '\n')
 local switched
 vim.system = function(cmd, ...)
     local output
     if cmd[1] == 'ps' then
-        output = '20 21 20 codex\n40 40 40 claude\n'
+        output = '21 20 21 20 codex\n41 40 40 40 claude\n'
     elseif cmd[1] ~= 'tmux' then
         return system(cmd, ...)
     elseif cmd[2] == 'list-panes' then
@@ -162,11 +169,32 @@ open_chats.browse()
 prompt = api.nvim_get_current_buf()
 picker = require('telescope.actions.state').get_current_picker(prompt)
 assert(vim.wait(1000, function()
-    return picker.manager and picker.manager:num_results() == 3
+    return picker.manager and picker.manager:num_results() == 4
 end))
 assert(picker.manager:get_entry(1).value.cwd == '/tmp/my repo')
 assert(picker.manager:get_entry(2).value.title == 'other:1.2')
 assert(picker.manager:get_entry(3).value.title == 'linked:1.2')
+local function status(i)
+    local row = picker.manager:get_entry(i)
+    return row and row.value.status
+end
+assert(status(1) == 'running' and status(2) == 'attention')
+assert(status(3) == 'attention' and status(4) == 'idle')
+panes = panes:gsub('⠋ Working', '[ . ] Action Required')
+vim.fn.writefile({ '{"pid":41,"status":"busy"}' }, session)
+local direct = dir .. '/sessions/50.json'
+vim.fn.writefile({ '{"pid":50,"status":"waiting"}' }, direct)
+assert(vim.wait(2000, function()
+    return status(1) == 'attention'
+        and status(2) == 'running'
+        and status(4) == 'attention'
+end))
+panes = panes:gsub('%[ %. %] Action Required', 'my repo')
+vim.fn.writefile({ '{"pid":41,"status":"idle"}' }, session)
+vim.fn.writefile({ '{"pid":50,' }, direct)
+assert(vim.wait(2000, function()
+    return status(1) == 'idle' and status(2) == 'idle' and status(4) == 'idle'
+end))
 picker:set_prompt('claude other', true)
 assert(vim.wait(1000, function()
     local buf = api.nvim_win_get_buf(picker.layout.preview.winid)
@@ -175,3 +203,5 @@ end))
 actions.select_default(prompt)
 assert(switched == '$2:@3.%4')
 vim.system, vim.env.TMUX = system, tmux
+vim.env.CLAUDE_CONFIG_DIR = config
+vim.fn.delete(dir, 'rf')
