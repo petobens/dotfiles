@@ -280,6 +280,11 @@ function M.setup()
                 if chat then
                     chat._title_refresh = nil
                     chat._acp_restored_messages = nil
+                    chat._last_turn = nil
+                    local state = get_turn_state(bufnr)
+                    if state == 'ready' or state == 'stopped' then
+                        set_turn_state(bufnr, nil)
+                    end
                 end
                 clear_spinner(bufnr)
             end
@@ -446,11 +451,11 @@ function M.setup()
     vim.api.nvim_create_autocmd('User', {
         group = group,
         pattern = 'CodeCompanionChatCreated',
-        desc = 'Track CodeCompanion request failures',
+        desc = 'Remember when and how the last chat turn ended',
         callback = function(e)
             local chat = codecompanion.buf_get_chat(e.data.bufnr)
             chat:add_callback('on_completed', function(c, data)
-                c._turn_failed = data.status == 'error'
+                c._last_turn = { at = os.time(), status = data.status }
             end)
         end,
     })
@@ -486,7 +491,8 @@ function M.setup()
             if chat and review.in_loop(chat) then
                 set_turn_state(bufnr, 'waiting')
             elseif
-                e.match == 'CodeCompanionChatStopped' or (chat and chat._turn_failed)
+                e.match == 'CodeCompanionChatStopped'
+                or (chat and chat._last_turn and chat._last_turn.status == 'error')
             then
                 set_turn_state(bufnr, 'stopped')
             elseif vim.api.nvim_get_current_buf() == bufnr then

@@ -5,6 +5,7 @@ local parser = require('codecompanion.interactions.chat.parser')
 local utils = require('codecompanion.utils')
 
 local review = require('plugin-config.codecompanion.loops').review
+local open_chats = require('plugin-config.codecompanion.pickers.open_chats')
 local state = require('plugin-config.codecompanion.helpers').state
 
 -- Keep CodeCompanion's real replay, prompt parser and callbacks offline
@@ -148,6 +149,12 @@ local function check_states(implementer, reviewer)
     assert(state.get_turn_state(partner.bufnr) == reviewer, 'wrong reviewer state')
 end
 
+local function row(chat)
+    return vim.iter(open_chats.agent_entries()):find(function(agent)
+        return agent.bufnr == chat.bufnr
+    end)
+end
+
 local function finish(chat, text, status)
     assert(chat.current_request, 'expected a request for ' .. chat.adapter.name)
     chat.current_request = nil
@@ -195,6 +202,15 @@ assert(
 check_states('running', 'waiting')
 finish(source, 'I will check the feedback.' .. summary)
 check_states('ready', nil)
+assert(row(source).elapsed:find('ago'), 'missing unread completion age')
+assert(row(partner).status == 'done', 'reviewer lost its completion')
+source._last_turn.at = os.time() - 65
+vim.api.nvim_buf_call(source.bufnr, function()
+    vim.api.nvim_exec_autocmds('BufEnter', { buffer = source.bufnr })
+end)
+assert(row(source).status == 'done' and row(source).elapsed == '1m ago')
+partner:clear()
+assert(row(partner).status == 'idle' and row(partner).elapsed == '')
 assert(review.progress(source) == '', 'two approvals should end round one')
 local history = messages()
 assert(not history:find(' finished (Chat ', 1, true), 'unexpected turn notification')
@@ -224,11 +240,11 @@ end
 review.toggle(source)
 finish(partner, 'Not ready')
 finish(source, 'Change ready')
-assert(review.progress(partner) == 'Reviewer 2.1', 'reviewer rejected the result')
+assert(review.progress(partner) == 'Rev 2.1', 'reviewer rejected the result')
 assert(state.get_last_user_prompt(partner):find('Round 2.', 1, true))
 finish(partner, 'Change ready')
 finish(source, summary .. '\n\nFound a blocker.\n\nNot ready')
-assert(review.progress(partner) == 'Reviewer 3.1', 'fixes need another review')
+assert(review.progress(partner) == 'Rev 3.1', 'fixes need another review')
 finish(partner, 'Change ready')
 finish(source, 'No further fixes needed.\n\nChange ready')
 assert(review.progress(source) == '')
@@ -293,15 +309,15 @@ assert(
 -- Starting the loop mid-turn must not send an empty result for review
 source.current_request = {}
 review.toggle(source)
-assert(review.progress(source) == 'Implementer')
+assert(review.progress(source) == 'Impl')
 finish(source, '')
 check_states('stopped', nil)
 assert(not partner.current_request and review.progress(source) == '', 'empty review')
 
-local open_chats = require('plugin-config.codecompanion.pickers.open_chats')
 open_chats.next_actionable()
 assert(vim.api.nvim_get_current_buf() == source.bufnr)
 check_states(nil, nil)
+assert(row(source).status == 'interrupted', 'read stop looks successful')
 open_chats.open_partner()
 assert(vim.api.nvim_get_current_buf() == partner.bufnr)
 open_chats.open_partner()
@@ -311,14 +327,17 @@ assert(vim.api.nvim_get_current_buf() == source.bufnr)
 source.current_request = {}
 review.toggle(source)
 finish(source, 'Implemented')
+assert(row(source).elapsed == '', 'waiting chat shows its previous completion')
 finish(partner, 'Change ready')
 finish(source, 'Change ready')
 check_states(nil, nil)
+assert(row(source).status == 'done', 'missing focused completion')
 
 -- Only background cancellations should draw the user back to a chat
 source.current_request = {}
 finish(source, '', 'cancelled')
 check_states(nil, nil)
+assert(row(source).status == 'interrupted', 'cancelled turn looks successful')
 partner.current_request = {}
 finish(partner, '', 'cancelled')
 check_states(nil, 'stopped')

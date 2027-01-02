@@ -181,6 +181,53 @@ local function new_chat(path)
 end
 
 local unrelated = new_chat(main)
+do
+    local system, switched = vim.system, nil
+    vim.env.TMUX = 'test'
+    local nested = linked .. '/' .. string.rep('src/', 30) .. 'lua'
+    vim.fn.mkdir(nested, 'p')
+    vim.system = function(cmd, ...)
+        if cmd[1] ~= 'tmux' then
+            return system(cmd, ...)
+        end
+        local panes = '$1:@1.%1\t20\tcodex\tdev:1.1\t'
+            .. main
+            .. '\tMain\n'
+            .. '$1:@2.%2\t30\tcodex\tdev:2.1\t'
+            .. nested
+            .. '\t[ ! ] Action Required'
+        if cmd[2] == 'switch-client' then
+            switched = cmd[#cmd]
+        end
+        return {
+            wait = function()
+                return { code = 0, stdout = panes }
+            end,
+        }
+    end
+    local picker = select_feature()
+    local state = require('plugin-config.codecompanion.helpers').state
+    local marker = state.turn_states.attention.icon .. state.provider_icon('codex')
+    assert(picker:get_selection().ordinal:find(marker, 1, true))
+    actions.select_default(picker.prompt_bufnr)
+    assert(switched == '$1:@2.%2', 'expected the agent in the worktree subdirectory')
+    local local_chat = new_chat(linked)
+    actions.select_default(select_feature().prompt_bufnr)
+    local prompt = api.nvim_get_current_buf()
+    local agents = require('telescope.actions.state').get_current_picker(prompt)
+    assert(vim.wait(1000, function()
+        return agents.manager and agents.manager:num_results() == 2
+    end))
+    local pane = agents.manager:get_entry(1)
+    assert(pane.value.pane == switched)
+    local label = pane:display(agents)
+    assert(vim.endswith(label, '  linked tree'), label)
+    assert(pane.ordinal:find(nested, 1, true))
+    assert(agents.manager:get_entry(2).value.bufnr == local_chat.bufnr)
+    actions.close(prompt)
+    local_chat:close()
+    vim.system, vim.env.TMUX = system, nil
+end
 local created = {}
 local function create_chat(path)
     assert(path == linked)

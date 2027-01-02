@@ -1,3 +1,5 @@
+-- Never switch to a real agent pane during navigation tests
+vim.env.TMUX = nil
 vim.opt.runtimepath:prepend(vim.uv.cwd() .. '/nvim')
 local site = vim.fn.stdpath('data') .. '/site'
 vim.opt.runtimepath:append(site)

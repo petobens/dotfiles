@@ -164,6 +164,8 @@ function review.finish(loop, reason, interrupted)
         local bufnr = loop.implementer.bufnr
         if not interrupted and not loop.implementer.current_request then
             if reason then
+                -- The loop can stop even after a successful individual reply
+                loop.implementer._last_turn = { at = os.time(), status = 'stopped' }
                 state.set_turn_state(bufnr, 'stopped')
             elseif vim.api.nvim_get_current_buf() ~= bufnr then
                 state.set_turn_state(bufnr, 'ready')
@@ -408,7 +410,7 @@ function M.review.progress(chat)
     if loop.opinion then
         return chat == loop.reviewer and 'Opinion' or 'Source'
     end
-    local role = chat == loop.reviewer and 'Reviewer' or 'Implementer'
+    local role = chat == loop.reviewer and 'Rev' or 'Impl'
     if loop.count == 0 then
         return role
     end

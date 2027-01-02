@@ -17,17 +17,20 @@ local function chat(title)
 end
 
 vim.o.columns, vim.o.lines = 200, 50
-local tmux = vim.env.TMUX
-vim.env.TMUX = nil
 local source = chat('Fix session restore and review picker')
 local best = chat('Review')
 local cc = require('codecompanion')
 local get_chat = cc.buf_get_chat
+local last = { at = os.time() - 65, status = 'success' }
+local chats = {
+    [source] = {
+        adapter = { name = 'codex', defaults = { model = 'gpt-5.5' } },
+        opts = { cwd = '/tmp/' .. string.rep('work/', 30) .. 'dotfiles' },
+        _last_turn = last,
+    },
+}
 cc.buf_get_chat = function(buf)
-    if buf == source then
-        return { adapter = { name = 'codex', defaults = { model = 'gpt-5.5' } } }
-    end
-    return get_chat(buf)
+    return chats[buf] or get_chat(buf)
 end
 api.nvim_buf_set_lines(source, 0, -1, false, vim.tbl_map(tostring, vim.fn.range(1, 100)))
 open_chats.browse({ bufnr = source })
@@ -53,6 +56,14 @@ assert(
     end),
     'preview should start at bottom'
 )
+local label = picker:get_selection():display(picker)
+assert(vim.startswith(label, '◆ ✓ 1m ago'))
+assert(vim.endswith(label, '  dotfiles'))
+assert(
+    vim.fn.strdisplaywidth(picker.entry_prefix .. label)
+        <= api.nvim_win_get_width(picker.results_win)
+)
+assert(picker.manager:get_entry(2).value.status == 'idle')
 
 -- A draft can change without a status or title change
 api.nvim_buf_set_lines(source, -1, -1, false, { 'draft' })
@@ -64,6 +75,7 @@ assert(
 )
 
 api.nvim_win_set_cursor(preview, { 30, 0 })
+last.at = os.time() - 3605
 api.nvim_buf_set_lines(source, -1, -1, false, { 'new output' })
 state.set_turn_state(best, 'attention')
 assert(
@@ -75,8 +87,16 @@ assert(
 assert(picker.manager:get_entry(1).value.bufnr == best, 'expected attention first')
 assert(picker:get_selection().value.bufnr == source, 'refresh moved the selection')
 assert(line() == 30, 'refresh moved the preview')
-assert(vim.startswith(picker:get_selection():display(), '◆ '))
+assert(vim.startswith(picker:get_selection():display(picker), '◆ ✓ 1h ago'))
 assert(api.nvim_win_get_width(picker.results_win) > api.nvim_win_get_width(preview))
+picker:set_prompt('attention', true)
+assert(
+    vim.wait(1000, function()
+        return picker.manager:num_results() == 1
+            and picker:get_selection().value.bufnr == best
+    end),
+    'status search missed the agent waiting for input'
+)
 picker:set_prompt('codex', true)
 assert(
     vim.wait(1000, function()
@@ -93,10 +113,21 @@ assert(
     'search did not select best match'
 )
 actions.select_default(prompt)
-cc.buf_get_chat = get_chat
 assert(opened == best, 'opened the wrong chat')
 
+-- Waiting reviews stay above read results, then most recent completions first
 local third = chat('Another review')
+state.set_turn_state(best, 'waiting')
+chats[third] = { _last_turn = { at = os.time(), status = 'error' } }
+local entries = open_chats.agent_entries()
+assert(entries[1].bufnr == best and entries[2].bufnr == third)
+assert(state.turn_states[entries[2].status].hl == 'DiagnosticError')
+opened = nil
+open_chats.next_actionable()
+assert(not opened, 'read failures should not steal focus')
+cc.buf_get_chat = get_chat
+state.set_turn_state(best, 'attention')
+
 local function jump(from, expected)
     opened = nil
     api.nvim_buf_call(from, open_chats.next_actionable)
@@ -165,29 +196,37 @@ vim.system = function(cmd, ...)
         end,
     }
 end
+local running = chat('Local agent')
+state.set_turn_state(running, 'running')
+open_chats.next_actionable()
+assert(switched == '$2:@3.%4')
+open_chats.next_actionable()
+assert(switched == '$3:@3.%4')
+registry.remove(running)
+api.nvim_buf_delete(running, { force = true })
 open_chats.browse()
 prompt = api.nvim_get_current_buf()
 picker = require('telescope.actions.state').get_current_picker(prompt)
 assert(vim.wait(1000, function()
     return picker.manager and picker.manager:num_results() == 4
 end))
-assert(picker.manager:get_entry(1).value.cwd == '/tmp/my repo')
-assert(picker.manager:get_entry(2).value.title == 'other:1.2')
-assert(picker.manager:get_entry(3).value.title == 'linked:1.2')
+assert(picker.manager:get_entry(1).value.title == 'other:1.2')
+assert(picker.manager:get_entry(2).value.title == 'linked:1.2')
+assert(picker.manager:get_entry(3).value.cwd == '/tmp/my repo')
 local function status(i)
     local row = picker.manager:get_entry(i)
     return row and row.value.status
 end
-assert(status(1) == 'running' and status(2) == 'attention')
-assert(status(3) == 'attention' and status(4) == 'idle')
+assert(status(1) == 'attention' and status(2) == 'attention')
+assert(status(3) == 'running' and status(4) == 'idle')
 panes = panes:gsub('⠋ Working', '[ . ] Action Required')
 vim.fn.writefile({ '{"pid":41,"status":"busy"}' }, session)
 local direct = dir .. '/sessions/50.json'
 vim.fn.writefile({ '{"pid":50,"status":"waiting"}' }, direct)
 assert(vim.wait(2000, function()
     return status(1) == 'attention'
-        and status(2) == 'running'
-        and status(4) == 'attention'
+        and status(2) == 'attention'
+        and status(4) == 'running'
 end))
 panes = panes:gsub('%[ %. %] Action Required', 'my repo')
 vim.fn.writefile({ '{"pid":41,"status":"idle"}' }, session)
@@ -202,6 +241,6 @@ assert(vim.wait(1000, function()
 end))
 actions.select_default(prompt)
 assert(switched == '$2:@3.%4')
-vim.system, vim.env.TMUX = system, tmux
+vim.system, vim.env.TMUX = system, nil
 vim.env.CLAUDE_CONFIG_DIR = config
 vim.fn.delete(dir, 'rf')

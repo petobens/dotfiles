@@ -2,6 +2,7 @@ local cli = require('plugin-config.codecompanion.cli')
 local codecompanion = require('codecompanion')
 local helpers = require('plugin-config.codecompanion.helpers')
 local open_chats = require('plugin-config.codecompanion.pickers.open_chats')
+local u = require('utils')
 local git = helpers.repo.git
 
 local M = {}
@@ -60,12 +61,14 @@ local function make_finder(trees, root, selected)
         end
     end
     local chat_width, max_width = 0, 12
-    helpers.state.for_each_open_chat(function(chat)
-        local column = chats[chat.opts.cwd]
+    for _, agent in ipairs(open_chats.agent_entries()) do
+        local path = agent.cwd
+        local column = chats[path] or (path and chats[u.git_root(path)])
         if column then
-            local state = helpers.state.get_turn_state(chat.bufnr) or 'idle'
+            local state = agent.status
             local status = helpers.state.turn_states[state]
-            local number = helpers.state.get_chat_number(chat)
+            local label = agent.pane and helpers.state.provider_icon(agent.adapter_name)
+                or agent.chat_number
             local prefix = column.text .. ' ' .. status.icon
             -- Reserve the last cell for Telescope's ellipsis on truncated rows
             if state ~= 'idle' and vim.fn.strdisplaywidth(prefix) < max_width then
@@ -75,10 +78,10 @@ local function make_finder(trees, root, selected)
                     { { start, start + #status.icon }, status.hl }
                 )
             end
-            column.text = prefix .. number
+            column.text = prefix .. label
             chat_width = math.max(chat_width, vim.fn.strdisplaywidth(column.text))
         end
-    end)
+    end
     local display = require('telescope.pickers.entry_display').create({
         separator = '  ',
         items = {
@@ -277,7 +280,7 @@ local function window_options(picker, columns, lines)
     local width = layout.prompt.width
     -- Reserve space for help and the padding on both sides of the footer
     local title, suffix = 'Worktrees (', 'Alt+h:help)'
-    local hints = { 'Alt+n:create', 'Alt+d:remove', 'Enter:chats', 'Ctrl+t:files' }
+    local hints = { 'Alt+n:create', 'Alt+d:remove', 'Enter:agents', 'Ctrl+t:files' }
     for _, hint in ipairs(hints) do
         local next_title = title .. hint .. ', '
         if #next_title + #suffix + 2 > width then
@@ -314,7 +317,7 @@ local function attach_help(picker, prompt_bufnr, map)
         local lines = {
             'Alt+n   Create worktree',
             'Alt+d   Remove worktree',
-            'Enter   Browse chats',
+            'Enter   Browse agents',
             'Ctrl+t  Browse files',
             'Alt+c   New chat',
             'Alt+r   Refresh worktrees',

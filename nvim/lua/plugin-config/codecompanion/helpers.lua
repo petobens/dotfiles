@@ -87,6 +87,8 @@ M.state.turn_states = {
     running = { icon = u.icons.running, hl = 'DiagnosticInfo' },
     waiting = { icon = '', hl = 'Comment' },
     ready = { icon = '●', hl = 'DiagnosticOk' },
+    done = { icon = '✓', hl = 'Comment' },
+    interrupted = { icon = '×', hl = 'DiagnosticError' },
     stopped = { icon = '×', hl = 'DiagnosticError' },
     idle = { icon = ' ', hl = 'Comment' },
 }
