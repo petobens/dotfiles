@@ -49,39 +49,6 @@ local function fugitive_command(command, prompt)
     end
 end
 
-local function skill_input(skill, prompt, request)
-    return function(chat)
-        vim.ui.input({ prompt = prompt }, function(input)
-            input = vim.trim(input or '')
-            if input == '' then
-                return
-            end
-            chat_helpers.request_skill(
-                chat,
-                skill,
-                string.format('%s `%s`', request, input)
-            )
-            vim.schedule(function()
-                if vim.api.nvim_get_current_buf() == chat.bufnr then
-                    vim.cmd.stopinsert()
-                end
-            end)
-        end)
-    end
-end
-
--- Role commands submit the prompt directly, so they also need to attach
--- its reference files, such as the sample memos used by /writer
-local function role_context_files(entry)
-    local files = {}
-    for _, ctx in ipairs(entry.context or {}) do
-        if ctx.type == 'file' then
-            vim.list_extend(files, type(ctx.path) == 'table' and ctx.path or { ctx.path })
-        end
-    end
-    return files
-end
-
 -- Filetype mappings
 local function setup_qf_filetype_mappings(args)
     vim.keymap.set('n', '<Leader>qf', function()
@@ -140,39 +107,6 @@ local slash_commands = {
         description = 'Find an ACP session by conversation topic',
         callback = session.find_session,
     },
-    -- Google Workspace
-    ['gdrive_search'] = {
-        description = 'Search Google Drive files',
-        callback = skill_input(
-            'google-drive',
-            'Google Drive search: ',
-            'search Google Drive for files matching'
-        ),
-    },
-    ['gdoc_read'] = {
-        description = 'Read a Google Doc',
-        callback = skill_input(
-            'google-docs',
-            'Google Doc URL or ID: ',
-            'read the Google Doc'
-        ),
-    },
-    ['gsheet_read'] = {
-        description = 'Read a Google Sheet',
-        callback = skill_input(
-            'google-sheets',
-            'Google Sheet URL or ID: ',
-            'read the Google Sheet'
-        ),
-    },
-    ['gslides_read'] = {
-        description = 'Read a Google Slides presentation',
-        callback = skill_input(
-            'google-slides',
-            'Google Slides URL or ID: ',
-            'read the Google Slides presentation'
-        ),
-    },
     -- Git
     ['conventional_commit'] = {
         description = 'Generate a conventional git commit message',
@@ -208,21 +142,19 @@ local slash_commands = {
     },
 }
 
--- Make each alias a slash command that starts the role immediately
--- without pasting the full prompt into the chat buffer
-for _, entry in pairs(prompt_library.build()) do
-    local alias = entry.opts and entry.opts.alias
-    if alias then
-        local content = entry.prompts[1].content
-        local files = role_context_files(entry)
+-- Submit roles without pasting the full prompt into the chat buffer
+for alias, role in pairs(prompt_library.roles) do
+    if role.content then
         slash_commands[alias] = {
-            description = entry.description,
+            description = role.description,
             callback = function(chat)
-                if #files > 0 then
-                    chat_helpers.add_context(files)
+                if role.files then
+                    chat_helpers.add_context(role.files)
                 end
-                local text = type(content) == 'function' and content() or content
-                chat:add_message({ role = 'user', content = text }, { visible = false })
+                chat:add_message(
+                    { role = 'user', content = role.content },
+                    { visible = false }
+                )
                 chat:submit({ auto_submit = true })
             end,
         }

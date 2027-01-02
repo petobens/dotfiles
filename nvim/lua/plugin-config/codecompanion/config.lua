@@ -15,8 +15,10 @@ local function remove_agent_features()
     local config = require('codecompanion.config')
     local opts = config.interactions.chat.tools.opts
     config.interactions.chat.tools = { groups = {}, opts = opts }
-    config.interactions.chat.slash_commands.mcp = nil
-    config.interactions.chat.slash_commands.rules = nil
+    local commands = config.interactions.chat.slash_commands
+    commands.mcp = nil
+    commands['mcp-prompts'] = nil
+    commands.rules = nil
 end
 
 function M.setup()
