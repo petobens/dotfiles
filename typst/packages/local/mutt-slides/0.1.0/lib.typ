@@ -19,7 +19,9 @@
 #let border-gray = rgb("#D9E0ED")
 #let muted = rgb("#53627A")
 
-// Images in assets/ come from the Muttdata Google Slides template
+// Blue cover and closing from the Muttdata Slides Library (p2 and p123)
+// 12G7M0_faRN2twRY0zrVaZOpvFOvx6h_3EK5gsRvFB4M
+// Light cover, divider and footer from the original template
 // 1_dE4_JqjIfj-aL30WJvxpV0YCgoPbJsQHOr8z1gJHCo
 
 // Section and appendix numbering
@@ -139,7 +141,9 @@
           #utils.slide-counter.display()/#utils.last-slide-number
         ],
       )
-    } else { () },
+    } else {
+      ()
+    },
   )
 }
 
@@ -304,59 +308,125 @@
   context _agenda-body(font-size: text.size, title: title),
 )
 
-// Cover slide
+// Cover and closing slides
+#let _blue-page = config-page(
+  margin: 0pt,
+  header: none,
+  footer: none,
+  background: image("assets/blue-background.jpg", width: 100%, height: 100%),
+)
+
+#let closing-slide(title: auto, contact: [hi\@muttdata.ai]) = centered-slide(
+  config: _blue-page,
+)[
+  #set par(spacing: 0pt)
+  #text(size: 45pt, fill: white, localized-title(title, [Gracias], [Thank you]))
+  #if optional-value-present(contact) {
+    v(24pt)
+    text(font: "DM Mono", size: 12.75pt, fill: mutt-cyan, contact)
+  }
+  #v(24pt)
+  #image("assets/logo-white.png", width: 66.3pt)
+]
+
 #let _branded-title-slide(
+  cover-style: "blue",
   title: none,
   subtitle: none,
   cover-chip: none,
   eyebrow: none,
   date: none,
   font-size: _default-font-size,
-) = title-slide(
-  config: utils.merge-dicts(
-    config-common(freeze-slide-counter: false),
-    config-page(margin: 0pt, header: none, footer: none),
-  ),
-)[
-  #place(top + left)[
-    #image("assets/cover-background.png", width: 100%, height: 330pt)
-  ]
-  #place(top + right)[#image("assets/cover-art.png", height: 405pt)]
-  #place(top + left, dx: 28pt, dy: 0pt)[
-    #image("assets/logo.png", width: 150pt)
-  ]
-  // The date sits at the bottom of the text block and moves down only when a
-  // long title and subtitle would otherwise overlap it
-  #place(top + left, dx: 32pt, dy: 118pt)[
-    #block(width: 440pt, height: 257pt)[
+) = if cover-style == "blue" {
+  title-slide(
+    config: utils.merge-dicts(
+      config-common(freeze-slide-counter: false),
+      _blue-page,
+    ),
+  )[
+    #set text(fill: white)
+    #place(top + left, dx: 42pt, dy: 33pt)[
+      #image("assets/logo-white.png", width: 78.4pt)
+    ]
+    #if optional-value-present(eyebrow) {
+      place(top + right, dx: -42pt, dy: 38pt, text(
+        font: "DM Mono",
+        size: 9pt,
+        fill: mutt-cyan,
+        eyebrow,
+      ))
+    }
+    #block(width: 636pt)[
       #set align(left)
-      // Use only the explicit gaps below between cover elements
-      #set par(spacing: 0pt)
-      #if optional-value-present(eyebrow) {
-        text(size: 11pt, weight: "bold", fill: mutt-navy, eyebrow)
-        v(16pt)
-      }
-      #text(
-        size: _scaled-size(38pt, font-size),
-        weight: "bold",
-        fill: mutt-blue,
-        title,
-      )
-      #if optional-value-present(cover-chip) {
-        v(20pt)
-        chip(cover-chip)
-      }
+      #set par(spacing: 0pt, leading: 0.45em)
+      #text(size: _scaled-size(45pt, font-size), weight: "bold", title)
       #if optional-value-present(subtitle) {
         v(18pt)
-        text(size: _scaled-size(17pt, font-size), fill: mutt-navy, subtitle)
+        text(size: _scaled-size(16.5pt, font-size))[
+          #text(font: "DM Mono", fill: mutt-cyan)[>] #subtitle
+        ]
       }
-      #if optional-value-present(date) {
-        v(1fr)
-        text(size: 10pt, fill: mutt-blue, date)
+      #if optional-value-present(cover-chip) {
+        v(18pt)
+        chip(cover-chip)
       }
     ]
+    #if optional-value-present(date) {
+      place(bottom + left, dx: 42pt, dy: -28pt, text(
+        font: "DM Mono",
+        size: 9pt,
+        date,
+      ))
+    }
   ]
-]
+} else {
+  assert(cover-style == "light", message: "Expected blue or light cover")
+  title-slide(
+    config: utils.merge-dicts(
+      config-common(freeze-slide-counter: false),
+      config-page(margin: 0pt, header: none, footer: none),
+    ),
+  )[
+    #place(top + left)[
+      #image("assets/cover-background.png", width: 100%, height: 330pt)
+    ]
+    #place(top + right)[#image("assets/cover-art.png", height: 405pt)]
+    #place(top + left, dx: 28pt, dy: 0pt)[
+      #image("assets/logo.png", width: 150pt)
+    ]
+    // The date sits at the bottom of the text block and moves down only when a
+    // long title and subtitle would otherwise overlap it
+    #place(top + left, dx: 32pt, dy: 118pt)[
+      #block(width: 440pt, height: 257pt)[
+        #set align(left)
+        // Use only the explicit gaps below between cover elements
+        #set par(spacing: 0pt)
+        #if optional-value-present(eyebrow) {
+          text(size: 11pt, weight: "bold", fill: mutt-navy, eyebrow)
+          v(16pt)
+        }
+        #text(
+          size: _scaled-size(38pt, font-size),
+          weight: "bold",
+          fill: mutt-blue,
+          title,
+        )
+        #if optional-value-present(cover-chip) {
+          v(20pt)
+          chip(cover-chip)
+        }
+        #if optional-value-present(subtitle) {
+          v(18pt)
+          text(size: _scaled-size(17pt, font-size), fill: mutt-navy, subtitle)
+        }
+        #if optional-value-present(date) {
+          v(1fr)
+          text(size: 10pt, fill: mutt-blue, date)
+        }
+      ]
+    ]
+  ]
+}
 
 // Theorems, solutions, and proofs
 #let _theorem-card(title, body) = block(
@@ -364,7 +434,7 @@
   fill: white,
   inset: 13pt,
   radius: 7pt,
-  stroke: 1.4pt + mutt-blue.lighten(25%),
+  stroke: 0.75pt + mutt-blue,
 )[
   #align(left)[
     #set text(fill: mutt-navy)
@@ -406,31 +476,41 @@
   fill: pale-blue,
   accent: mutt-blue,
   height: auto,
-  variant: "rounded",
+  variant: "classic",
 ) = {
   let rule-color = if fill == soft-gray { muted } else { accent }
+  // Keep card surfaces pale even when given a saturated brand color
+  let fill = if (
+    type(fill) == color and color.oklab(fill).components().first() < 90%
+  ) {
+    fill.lighten(90%)
+  } else {
+    fill
+  }
   let surface = if variant == "soft" {
     fill.lighten(35%)
+  } else if variant == "classic" {
+    fill
   } else {
     white
   }
   let frame = if variant == "bar" {
     (
-      top: 6pt + rule-color,
-      right: 1.4pt + rule-color,
-      bottom: 1.4pt + rule-color,
-      left: 1.4pt + rule-color,
+      top: 3pt + rule-color,
+      rest: 0.75pt + rule-color,
     )
   } else if variant == "open" {
-    1.2pt + rule-color.lighten(15%)
+    0.75pt + rule-color.lighten(15%)
   } else {
-    1.4pt + rule-color
+    0.75pt + rule-color
   }
-  let padding = if variant == "open" { (x: 5pt, y: 3pt) } else if (
-    variant == "panel"
-  ) {
+  let padding = if variant == "open" {
+    (x: 5pt, y: 3pt)
+  } else if variant == "panel" {
     (x: 16pt, top: 28pt, bottom: 16pt)
-  } else { 13pt }
+  } else {
+    13pt
+  }
   block(
     width: 100%,
     height: height,
@@ -438,17 +518,18 @@
     inset: padding,
     radius: if variant == "rounded" {
       (top-left: 12pt, top-right: 48pt, bottom-left: 48pt, bottom-right: 12pt)
-    } else { 14pt },
+    } else {
+      7pt
+    },
     stroke: frame,
   )[
     #align(top)[
       #set text(fill: mutt-navy)
-      #show strong: set text(fill: mutt-navy)
       #if variant == "panel" {
         place(top + center, dy: -40pt, box(
           width: 82%,
           fill: white,
-          stroke: 1.4pt + rule-color,
+          stroke: 0.75pt + rule-color,
           radius: 20pt,
           inset: (x: 10pt, y: 6pt),
           align(center, text(weight: "bold", fill: rule-color, title)),
@@ -460,7 +541,9 @@
           spacing: 10pt,
           ..if variant in ("outline", "soft", "open") {
             (line(length: 26pt, stroke: 3pt + rule-color), 8pt)
-          } else { () },
+          } else {
+            ()
+          },
           text(size: 16em / 14, weight: "bold", fill: rule-color, title),
           body,
         )
@@ -490,7 +573,7 @@
   width: 100%,
   fill: pale-blue,
   inset: 18pt,
-  radius: 12pt,
+  radius: 7pt,
 )[
   #align(center)[#body]
 ]
@@ -502,14 +585,19 @@
   body,
 )
 
-#let small(body) = text(size: 11.5em / 14, fill: muted, body)
+#let small(body) = {
+  show strong: set text(fill: mutt-navy)
+  text(size: 11.5em / 14, fill: muted, body)
+}
 
 // Card grids and sequences
-#let card-grid(items, columns: auto, variant: "rounded", height: 230pt) = {
+#let card-grid(items, columns: auto, variant: "classic", height: 230pt) = {
   let count = items.len()
   let columns = if columns == auto {
     if count <= 3 { count } else if count == 4 { 2 } else { 3 }
-  } else { columns }
+  } else {
+    columns
+  }
   let rows = calc.ceil(count / columns)
   block(width: 100%, height: height)[
     #grid(
@@ -531,31 +619,25 @@
 #let timeline(items) = grid(
   columns: (1fr,) * items.len(),
   column-gutter: 8pt,
-  ..items
-    .enumerate()
-    .map(((i, item)) => {
-      let accent = (mutt-blue, mutt-purple, rgb("#1700B5")).at(calc.rem(i, 3))
-      stack(
-        dir: ttb,
-        spacing: 14pt,
-        align(center, box(
-          width: 80%,
-          fill: accent,
-          radius: 20pt,
-          inset: 5pt,
-          align(center, text(fill: white, weight: "bold", item.title)),
-        )),
-        block(width: 100%, height: 14pt)[
-          #place(left + horizon)[
-            #line(length: 100%, stroke: 4pt + accent)
-          ]
-          #place(center + horizon)[
-            #circle(radius: 6pt, fill: accent, stroke: 2pt + white)
-          ]
-        ],
-        block(inset: (x: 8pt), item.body),
-      )
-    }),
+  row-gutter: 14pt,
+  align: top + left,
+  ..items.map(item => align(center + horizon, box(
+    width: 80%,
+    fill: item.at("accent", default: mutt-blue),
+    radius: 20pt,
+    inset: 5pt,
+    align(center, text(fill: white, weight: "bold", item.title)),
+  ))),
+  ..items.map(item => block(width: 100%, height: 14pt)[
+    #let accent = item.at("accent", default: mutt-blue)
+    #place(left + horizon)[
+      #line(length: 100%, stroke: 1pt + accent)
+    ]
+    #place(center + horizon)[
+      #circle(radius: 6pt, fill: accent, stroke: 2pt + white)
+    ]
+  ]),
+  ..items.map(item => block(inset: (x: 8pt), item.body)),
 )
 
 #let process(items, height: 200pt) = {
@@ -571,13 +653,19 @@
       width: 100%,
       height: height,
       fill: pale-blue,
-      radius: 12pt,
+      radius: 7pt,
       inset: 14pt,
     )[
+      #set par(spacing: 0pt)
       #circle(radius: 16pt, fill: mutt-blue)[
-        #align(center + horizon, text(fill: white, weight: "bold", str(i + 1)))
+        #align(center + horizon, text(
+          font: "DM Mono",
+          fill: white,
+          stroke: 0.025em + white,
+          str(i + 1),
+        ))
       ]
-      #v(16pt)
+      #v(12pt)
       #text(size: 16em / 14, weight: "bold", fill: mutt-blue, item.title)
       #v(10pt)
       #item.body
@@ -592,39 +680,69 @@
 }
 
 // Metrics, comparisons, and formula definitions
-#let metric(value, title, body: none, accent: mutt-blue) = block(
-  width: 100%,
-  fill: accent.lighten(94%),
-  radius: 12pt,
-  inset: 18pt,
-)[
-  #text(size: 36em / 14, weight: "bold", fill: accent, value)
-  #v(12pt)
-  #text(weight: "bold", fill: mutt-navy, title)
-  #if optional-value-present(body) {
-    v(8pt)
-    small(body)
-  }
-]
-
-#let metrics(items) = grid(
-  columns: (1fr,) * items.len(),
-  gutter: 16pt,
-  ..items.map(item => metric(
+// Shared rows keep figures and descriptions aligned when a label wraps
+#let metrics(items) = layout(size => {
+  let gap = 16pt
+  let inset = 14pt
+  let width = (size.width + gap) / items.len() - gap - 2 * inset
+  let accent(item) = item.at("accent", default: mutt-blue)
+  // DM Mono has no bold face, so thicken the strokes at the display size
+  let value(item, font-size) = text(
+    font: "DM Mono",
+    size: font-size,
+    weight: "bold",
+    stroke: 0.025em + accent(item),
+    fill: accent(item),
     item.value,
-    item.title,
-    body: item.at("body", default: none),
-    accent: item.at("accent", default: mutt-blue),
-  )),
-)
+  )
+  // Fit the widest figure once so all columns use the same scale
+  let display-size = 36em / 14
+  let widest = calc.max(..items.map(item => {
+    measure(value(item, display-size)).width
+  }))
+  let font-size = display-size * calc.min(1, width / calc.max(1pt, widest))
+  let bodies = items.map(item => item.at("body", default: none))
+  let columns = grid.with(columns: (1fr,) * items.len(), column-gutter: gap)
+  let content = columns(
+    align: top + left,
+    inset: (x: inset),
+    ..items.map(item => value(item, font-size)),
+    ..items.map(item => pad(top: 12pt, text(
+      weight: "bold",
+      fill: mutt-navy,
+      item.title,
+    ))),
+    ..if bodies.any(optional-value-present) {
+      bodies.map(body => pad(top: 8pt, small(body)))
+    } else {
+      ()
+    },
+  )
+  let panels = pad(y: 16pt, content)
+  let height = measure(panels, width: size.width).height
+  place(top + left, columns(..items.map(item => block(
+    width: 100%,
+    height: height,
+    radius: 7pt,
+    fill: accent(item).lighten(94%),
+  ))))
+  panels
+})
+
+#let metric(value, title, body: none, accent: mutt-blue) = metrics((
+  (value: value, title: title, body: body, accent: accent),
+))
 
 #let comparison(headers, rows, columns: auto) = table(
   columns: if columns == auto { (1fr,) * headers.len() } else { columns },
-  fill: (_, y) => if y == 0 { mutt-blue } else if calc.odd(y) {
+  fill: (_, y) => if y == 0 {
+    mutt-blue
+  } else if calc.odd(y) {
     pale-blue
-  } else { white },
-  stroke: (bottom: 0.6pt + border-gray),
-  inset: 12pt,
+  } else {
+    white
+  },
+  inset: (x: 12pt, y: 8pt),
   table.header(..headers.map(it => text(weight: "bold", fill: white, it))),
   ..rows.flatten(),
 )
@@ -658,6 +776,7 @@
   title: none,
   subtitle: none,
   cover-chip: none,
+  cover-style: "blue",
   slide-numbers: false,
   section-style: "agenda",
   author: [Pedro Ferrari],
@@ -722,7 +841,9 @@
   // Bibliography and backreferences
   show: apply-mybibstyle
   // Forward search skips bibliography backreferences to keep compilation fast
-  show: if "sync" in sys.inputs { doc => doc } else {
+  show: if "sync" in sys.inputs {
+    doc => doc
+  } else {
     backrefs.with(
       // Use slide numbers and merge repeated citations across overlays
       format: links => format-bibliography-backrefs(
@@ -739,10 +860,8 @@
   show bibliography: set heading(offset: 2, outlined: false)
   show bibliography: set block(spacing: bibliography-entry-spacing)
 
-  // Code and emphasis
+  // Code
   show: code-style.with(size: _scaled-size(13pt, font-size))
-  show strong: set text(fill: mutt-navy)
-  show emph: set text(fill: muted)
 
   // Cross-references
   show ref: it => context {
@@ -765,7 +884,9 @@
         target.supplement
       } else if type(it.supplement) == function {
         (it.supplement)(target)
-      } else { it.supplement }
+      } else {
+        it.supplement
+      }
       if optional-value-present(supplement) { supplement + [ ] }
       link(
         target.location(),
@@ -790,7 +911,7 @@
   show footnote.entry: set text(size: _scaled-size(9pt, font-size))
 
   // Tables, figures, equations, and theorems
-  set table(stroke: 1pt + rgb("#CBD3E1"), inset: 7pt)
+  set table(stroke: (rest: none, bottom: 0.6pt + border-gray), inset: 7pt)
   show table: it => align(center, it)
   set figure(numbering: n => _slide-numbering(n), gap: 5pt)
   show figure.caption: none
@@ -815,6 +936,7 @@
     title: title,
     subtitle: subtitle,
     cover-chip: cover-chip,
+    cover-style: cover-style,
     eyebrow: eyebrow,
     date: date,
     font-size: font-size,
