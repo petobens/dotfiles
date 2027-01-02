@@ -40,6 +40,8 @@ Arch Linux desktop configuration for Hyprland on Wayland.
     ```
 
   - For focus-loss autosave, run `nvim --clean -l tests/nvim/autosave.lua`.
+  - For visual selections, Telescope actions and runner quickfix output, run
+    `nvim --clean -l tests/nvim/actions.lua`.
   - Run `nvim --clean -l tests/nvim/codecompanion.lua` for review loops, ACP
     session restoration and the session, open chat and worktree pickers.
     The suite uses installed plugins and Markdown parsers with simulated agent
