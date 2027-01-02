@@ -50,10 +50,10 @@ reboot
 
 ### Test in a VM
 
-On an Arch host, install QEMU and OVMF:
+On an Arch host, install QEMU, OVMF and `lsof` for VM resets:
 
 ```bash
-sudo pacman -S --needed qemu-desktop edk2-ovmf
+sudo pacman -S --needed qemu-desktop edk2-ovmf lsof
 ```
 
 Then use the disposable VM to test the complete Arch and dotfiles installation
@@ -98,4 +98,5 @@ and SSH checks. Run `system_report --help` for all options.
 - `nvim/`: Neovim configuration
 - `setup/`: package lists, installation, sync and symlink scripts, udev rules,
   and the disposable QEMU test machine
+- `tests/`: regression tests organized by repository directory
 - `typst/`: reusable local document packages and templates

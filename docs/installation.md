@@ -214,7 +214,7 @@ The VM runs the same installer on a disposable QEMU disk. On an Arch host,
 install its requirements, then run it from the dotfiles repository:
 
 ```bash
-sudo pacman -S --needed qemu-desktop edk2-ovmf
+sudo pacman -S --needed qemu-desktop edk2-ovmf lsof
 ./setup/vm/vm.sh
 ```
 
