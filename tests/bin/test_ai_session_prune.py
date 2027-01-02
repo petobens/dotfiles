@@ -77,6 +77,13 @@ def test_partial_session(tmp_path: Path) -> None:
         for transcript in (start + end, start + update + stop + end):
             path.write_bytes(transcript)
             assert check(path, provider)
+
+        # A single review can be resumed by its implementer after a restart
+        request = "Use `review-loop` as reviewer. Round 1.\nSession: `session-123`"
+        for text in (request, request.replace("reviewer", "implementer")):
+            path.write_bytes(start.replace(b'"hello"', json.dumps(text).encode()) + end)
+            assert check(path, provider) == (text != request)
+
         for extra in (
             start,
             update,

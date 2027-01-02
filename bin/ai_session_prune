@@ -2,7 +2,8 @@
 """Prune Claude Code and Codex agent session files.
 
 Deletes sessions older than 60 days and small, complete single exchanges older
-than one hour. Pass --all to delete every session. Use -n/--dry-run to preview.
+than one hour. Review-loop reviewers keep the full 60 days. Pass --all to
+delete every session. Use -n/--dry-run to preview.
 """
 
 import argparse
@@ -21,6 +22,9 @@ MIN_SINGLE_EXCHANGE_AGE = 60 * 60
 CLAUDE_ROOT = Path.home() / ".claude" / "projects"
 CODEX_ROOT = Path.home() / ".codex" / "sessions"
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+REVIEWER_PROMPT = re.compile(
+    r"Use `review-loop` as reviewer\. Round \d+\.\s+Session: `[\w-]+`"
+)
 
 
 # Only skip known non-conversation records. A new format might contain prompts.
@@ -205,7 +209,7 @@ def small_single_exchange(path: Path, adapter: str) -> bool:
                     continue
                 role, text = message
                 if role == "user":
-                    if prompted:
+                    if prompted or REVIEWER_PROMPT.fullmatch(text.strip()):
                         return False
                     prompted = True
                 elif role == "progress":
