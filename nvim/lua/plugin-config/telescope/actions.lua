@@ -14,141 +14,119 @@ local u = require('utils')
 
 local M = {}
 
-M.custom = transform_mod({
-    -- Open one or many files at once
-    open_one_or_many = helpers.open_one_or_many,
-    -- Context split
-    context_split = function(prompt_bufnr)
-        local split = 'new'
-        local target_win = vim.fn.win_getid(vim.fn.winnr('#'))
-        if u.should_vsplit(target_win) then
-            split = 'vnew'
+local function guard_selection(action)
+    return function(prompt_bufnr)
+        if helpers.has_selection(prompt_bufnr) then
+            return action(prompt_bufnr)
         end
-        return action_set.edit(prompt_bufnr, split)
-    end,
-    -- Yank
+    end
+end
+
+local function open_commit(command)
+    return helpers.with_entry(function(entry, cwd)
+        local git_dir = vim.fn.FugitiveExtractGitDir(cwd)
+        local path = vim.fn.fnameescape(vim.fn.FugitiveFind(entry.value, git_dir))
+        -- Fugitive pins the status window, so Enter needs a separate split there
+        local open = command or (vim.wo.winfixbuf and u.split_open or vim.cmd.edit)
+        open(path)
+    end)
+end
+
+M.custom = transform_mod({
+    open_one_or_many = helpers.open_one_or_many,
+    context_split = guard_selection(function(prompt_bufnr)
+        local target_win = vim.fn.win_getid(vim.fn.winnr('#'))
+        return action_set.edit(
+            prompt_bufnr,
+            u.should_vsplit(target_win) and 'vnew' or 'new'
+        )
+    end),
     yank = helpers.yank,
+    -- The default checks out either the whole commit or just the current file
+    select_commit = guard_selection(actions.select_default),
+    git_checkout = guard_selection(actions.git_checkout),
     -- Open git commit using Fugitive
-    fugitive_open = function(prompt_bufnr)
-        actions.close(prompt_bufnr)
-        local commit_sha = action_state.get_selected_entry().value
-        vim.cmd.e(vim.fn.FugitiveFind(commit_sha))
-    end,
-    fugitive_split = function(prompt_bufnr)
-        actions.close(prompt_bufnr)
-        local commit_sha = action_state.get_selected_entry().value
-        vim.cmd.split(vim.fn.FugitiveFind(commit_sha))
-    end,
-    fugitive_vsplit = function(prompt_bufnr)
-        actions.close(prompt_bufnr)
-        local commit_sha = action_state.get_selected_entry().value
-        vim.cmd.vsplit(vim.fn.FugitiveFind(commit_sha))
-    end,
+    fugitive_open = open_commit(),
+    fugitive_split = open_commit(vim.cmd.split),
+    fugitive_vsplit = open_commit(vim.cmd.vsplit),
     -- Open git commit with delta via toggleterm
-    delta_term = function(prompt_bufnr)
-        actions.close(prompt_bufnr)
-        local commit_sha = action_state.get_selected_entry().value
-        local delta_cmd = 'git -c core.pager=delta -c delta.paging=always -c '
+    delta_term = helpers.with_entry(function(entry, cwd)
+        local delta_cmd = 'git -C '
+            .. vim.fn.shellescape(cwd)
+            .. ' -c core.pager=delta -c delta.paging=always -c '
             .. 'delta.side-by-side=true diff '
-            .. commit_sha
+            .. entry.value
             .. '^! --'
         require('toggleterm').exec(delta_cmd, nil, 25)
         vim.cmd.wincmd('p')
-    end,
+    end),
     -- Search history
-    edit_search_line = function(prompt_bufnr)
-        actions.close(prompt_bufnr)
-        local selection = action_state.get_selected_entry().value
-        vim.api.nvim_feedkeys('/' .. selection, 'n', true)
-    end,
+    edit_search_line = helpers.with_entry(function(entry)
+        vim.api.nvim_feedkeys('/' .. entry.value, 'n', true)
+    end),
     -- Fix all spell mistakes in buffer
-    spell_fix_all = function(prompt_bufnr)
-        actions.close(prompt_bufnr)
-        local entry = action_state.get_selected_entry()
+    spell_fix_all = helpers.with_entry(function(entry)
         vim.cmd.normal({ 'mz', bang = true, mods = { silent = true } })
         vim.cmd.normal({ entry.index .. 'z=', bang = true, mods = { silent = true } })
-        -- Use pcall to gracefully catch E753 when there are no more words to replace
+        -- E753 means there are no more words to replace
         pcall(vim.cmd.spellrepall)
         vim.cmd.normal({ '`z', bang = true, mods = { silent = true } })
-    end,
+    end),
     -- Show containing files of entry dir
-    entry_find_files = function(prompt_bufnr)
-        actions.close(prompt_bufnr)
-        local dir = helpers.selected_entry_dir()
+    entry_find_files = helpers.with_entry(function(entry)
+        local dir = helpers.selected_entry_dir(entry)
         builtin.find_files({
             cwd = dir,
             results_title = dir,
         })
-    end,
+    end),
     -- Same as above but don't gitignore
-    entry_find_files_no_ignore = function(prompt_bufnr)
-        actions.close(prompt_bufnr)
-        local dir = helpers.selected_entry_dir()
+    entry_find_files_no_ignore = helpers.with_entry(function(entry)
+        local dir = helpers.selected_entry_dir(entry)
         builtin.find_files({
             cwd = dir,
             results_title = dir,
             no_ignore = true,
         })
-    end,
+    end),
     -- Show containing dir of entry
-    entry_find_dir = function(prompt_bufnr)
-        actions.close(prompt_bufnr)
-        pickers.find_dirs({ cwd = helpers.selected_entry_dir() })
-    end,
+    entry_find_dir = helpers.with_entry(function(entry)
+        pickers.find_dirs({ cwd = helpers.selected_entry_dir(entry) })
+    end),
     -- Show parent dirs of entry
-    entry_parent_dirs = function(prompt_bufnr)
-        actions.close(prompt_bufnr)
-        pickers.parent_dirs({ starting_dir = helpers.selected_entry_dir() })
-    end,
+    entry_parent_dirs = helpers.with_entry(function(entry)
+        pickers.parent_dirs({ starting_dir = helpers.selected_entry_dir(entry) })
+    end),
     -- Live (interactive) grep in entry dir
-    entry_igrep = function(prompt_bufnr)
-        actions.close(prompt_bufnr)
-        pickers.igrep(helpers.selected_entry_dir())
-    end,
+    entry_igrep = helpers.with_entry(function(entry)
+        pickers.igrep(helpers.selected_entry_dir(entry))
+    end),
     -- resume previous picker
     resume = function()
         builtin.resume()
     end,
     -- Open in nvimtree
-    open_nvimtree = function(prompt_bufnr)
-        local is_dir = true
-        local fname = nil
-
-        actions.close(prompt_bufnr)
-        local entry = action_state.get_selected_entry()
-
+    open_nvimtree = helpers.with_entry(function(entry)
         local path = from_entry.path(entry, false, false)
-        if not path or path:match('^%w+://') then
+        if type(path) ~= 'string' or path:match('^%w+://') then
             path = vim.uv.cwd()
         end
         local stat = vim.uv.fs_stat(path)
-        if stat and stat.type == 'file' then
-            is_dir = false
-            fname = vim.fs.basename(path)
-            path = vim.fs.dirname(path)
-        end
-
+        local is_file = stat and stat.type == 'file'
         tree_api.open()
-        vim.cmd.sleep('3m') -- we seem to need this to allow focus
-        tree_api.change_root(path)
-        if not is_dir then
-            tree_api.find_file(fname)
+        vim.cmd.sleep('3m') -- Allow the tree to take focus
+        tree_api.change_root(is_file and vim.fs.dirname(path) or path)
+        if is_file then
+            tree_api.find_file({ buf = path })
         else
             node_api.navigate.sibling.first()
         end
-    end,
+    end),
     -- Delete buffers
     delete_buffer = function(prompt_bufnr)
-        local picker = action_state.get_current_picker(prompt_bufnr)
-        local multi = picker:get_multi_selection()
-        local selected = action_state.get_selected_entry()
-        actions.close(prompt_bufnr)
-        if not vim.tbl_isempty(multi) then
-            for _, v in pairs(multi) do
-                vim.api.nvim_buf_delete(v.bufnr, {})
-            end
-        elseif selected then
-            vim.api.nvim_buf_delete(selected.bufnr, {})
+        local entries = helpers.selected_entries(prompt_bufnr)
+        for _, entry in ipairs(entries) do
+            vim.api.nvim_buf_delete(entry.bufnr, {})
         end
     end,
     -- Send selection to quickfix and open
@@ -157,12 +135,11 @@ M.custom = transform_mod({
         actions.open_qflist(prompt_bufnr)
     end,
     -- Open (filter) aerial buffer
-    open_aerial = function(prompt_bufnr)
-        actions.close(prompt_bufnr)
+    open_aerial = helpers.with_entry(function(entry)
         require('aerial').focus()
-        vim.fn.search(action_state.get_selected_entry().name)
+        vim.fn.search('\\V' .. vim.fn.escape(entry.name, '\\'))
         vim.cmd.normal({ '0', bang = true })
-    end,
+    end),
     -- Delete frecency entries
     delete_frecency = pickers.delete_frecency,
     -- Focus preview window
@@ -188,7 +165,10 @@ M.custom = transform_mod({
     end,
     -- Add files as a reference/context to codecompanion
     add_codecompanion_references = function(prompt_bufnr)
-        _G.CodeCompanionConfig.add_context(helpers.selected_files(prompt_bufnr))
+        local files = helpers.selected_files(prompt_bufnr)
+        if #files > 0 then
+            _G.CodeCompanionConfig.add_context(files)
+        end
     end,
     -- Add PDF paths as context for the ACP agent to read
     add_codecompanion_documents = function(prompt_bufnr)
@@ -218,38 +198,23 @@ M.custom = transform_mod({
         end
         _G.CodeCompanionConfig.add_images(files)
     end,
-    -- Run codecompanion code review
-    codecompanion_code_review = function(prompt_bufnr)
-        actions.close(prompt_bufnr)
-        local entry = action_state.get_selected_entry()
-        if entry and entry.value then
-            _G.CodeCompanionConfig.run_slash_command(
-                'code_review',
-                { commit_sha = entry.value }
-            )
-        end
-    end,
-    -- Run codecompanion changelog
+    -- Keep Git requests tied to the checkout used by the commit picker
+    codecompanion_code_review = helpers.with_entry(function(entry, cwd)
+        _G.CodeCompanionConfig.run_slash_command('code_review', {
+            commit_sha = entry.value,
+            cwd = cwd,
+        })
+    end),
     codecompanion_changelog = function(prompt_bufnr)
-        local picker = action_state.get_current_picker(prompt_bufnr)
-        local multi = picker:get_multi_selection()
-        actions.close(prompt_bufnr)
-
-        local commit_shas = {}
-        if not vim.tbl_isempty(multi) then
-            for _, entry in ipairs(multi) do
-                table.insert(commit_shas, entry.value)
-            end
-        else
-            local entry = action_state.get_selected_entry()
-            if entry then
-                table.insert(commit_shas, entry.value)
-            end
+        local entries, cwd = helpers.selected_entries(prompt_bufnr)
+        if #entries > 0 then
+            _G.CodeCompanionConfig.run_slash_command('changelog', {
+                commit_shas = vim.tbl_map(function(entry)
+                    return entry.value
+                end, entries),
+                cwd = cwd,
+            })
         end
-        _G.CodeCompanionConfig.run_slash_command(
-            'changelog',
-            { commit_shas = commit_shas }
-        )
     end,
 })
 

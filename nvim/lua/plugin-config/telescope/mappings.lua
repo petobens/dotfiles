@@ -46,7 +46,7 @@ function M.setup()
     end, { desc = '[L]ist all files one level [U]p' })
 
     vim.keymap.set('n', '<Leader>sd', function()
-        vim.cmd.lcd(u.buffer_dir())
+        vim.cmd.lcd(vim.fn.fnameescape(u.buffer_dir()))
         vim.ui.input({ prompt = 'Find files in dir: ', completion = 'dir' }, function(dir)
             if not dir or dir == '' then
                 return
@@ -210,7 +210,10 @@ function M.setup()
     end, { desc = '[G]it [l]og commits (visual range)' })
 
     vim.keymap.set('n', '<Leader>gc', function()
-        builtin.git_branches({ prompt_title = 'Git Branches (<C-d>:delete)' })
+        builtin.git_branches({
+            cwd = u.buffer_dir(),
+            prompt_title = 'Git Branches (<C-d>:delete)',
+        })
     end, { desc = '[G]it bran[c]hes' })
 
     -- History

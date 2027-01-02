@@ -1,4 +1,3 @@
-local action_state = require('telescope.actions.state')
 local actions = require('telescope.actions')
 local builtin = require('telescope.builtin')
 local conf = require('telescope.config').values
@@ -17,14 +16,13 @@ local M = {}
 
 -- Helpers
 local function select_dir()
-    actions.select_default:replace(function()
-        local entry = action_state.get_selected_entry()
+    actions.select_default:replace(helpers.with_entry(function(entry)
         local dir = from_entry.path(entry, false, false)
         builtin.find_files({
             cwd = dir,
             results_title = dir,
         })
-    end)
+    end))
     return true
 end
 
@@ -196,15 +194,9 @@ function M.find_files_upper_cwd(opts)
 end
 
 function M.delete_frecency(prompt_bufnr)
-    local picker = action_state.get_current_picker(prompt_bufnr)
-    local multi = picker:get_multi_selection()
-    actions.close(prompt_bufnr)
-    if not vim.tbl_isempty(multi) then
-        for _, entry in pairs(multi) do
-            vim.cmd.FrecencyDelete({ args = { entry.filename } })
-        end
-    else
-        vim.cmd.FrecencyDelete({ args = { action_state.get_selected_entry().filename } })
+    local entries = helpers.selected_entries(prompt_bufnr)
+    for _, entry in ipairs(entries) do
+        vim.cmd.FrecencyDelete({ args = { entry.filename } })
     end
 end
 

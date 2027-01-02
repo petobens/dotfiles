@@ -9,6 +9,31 @@ local helpers = require('plugin-config.telescope.helpers')
 
 local M = {}
 
+local function commit_picker(title)
+    local custom = action_config.custom
+    return {
+        prompt_title = title
+            .. ' (<C-d>:delta,<C-o>:checkout,<C-y>:yank,<A-r>:review,<A-c>:changelog)',
+        layout_config = { preview_width = 0.55 },
+        mappings = {
+            i = {
+                ['<CR>'] = custom.fugitive_open,
+                ['<Tab>'] = helpers.stopinsert(custom.select_commit),
+                ['<C-s>'] = custom.fugitive_split,
+                ['<C-v>'] = custom.fugitive_vsplit,
+                ['<C-d>'] = custom.delta_term,
+                ['<C-o>'] = custom.git_checkout,
+                ['<A-r>'] = custom.codecompanion_code_review,
+                ['<A-c>'] = custom.codecompanion_changelog,
+            },
+            n = {
+                ['<CR>'] = custom.select_commit,
+                ['<Tab>'] = custom.select_commit,
+            },
+        },
+    }
+end
+
 function M.setup()
     telescope.setup({
         defaults = {
@@ -170,38 +195,8 @@ function M.setup()
                     },
                 },
             },
-            git_bcommits = {
-                prompt_title = 'Buffer Commits (<C-d>:delta,<C-o>:checkout,<C-y>:yank,'
-                    .. '<A-r>:review,<A-c>:changelog)',
-                layout_config = { preview_width = 0.55 },
-                mappings = {
-                    i = {
-                        ['<CR>'] = action_config.custom.fugitive_open,
-                        ['<C-s>'] = action_config.custom.fugitive_split,
-                        ['<C-v>'] = action_config.custom.fugitive_vsplit,
-                        ['<C-d>'] = action_config.custom.delta_term,
-                        ['<C-o>'] = actions.git_checkout,
-                        ['<A-r>'] = action_config.custom.codecompanion_code_review,
-                        ['<A-c>'] = action_config.custom.codecompanion_changelog,
-                    },
-                },
-            },
-            git_commits = {
-                prompt_title = 'Commits (<C-d>:delta,<C-o>:checkout,<C-y>:yank,'
-                    .. '<A-r>:review,<A-c>:changelog)',
-                layout_config = { preview_width = 0.55 },
-                mappings = {
-                    i = {
-                        ['<CR>'] = action_config.custom.fugitive_open,
-                        ['<C-s>'] = action_config.custom.fugitive_split,
-                        ['<C-v>'] = action_config.custom.fugitive_vsplit,
-                        ['<C-d>'] = action_config.custom.delta_term,
-                        ['<C-o>'] = actions.git_checkout,
-                        ['<A-r>'] = action_config.custom.codecompanion_code_review,
-                        ['<A-c>'] = action_config.custom.codecompanion_changelog,
-                    },
-                },
-            },
+            git_bcommits = commit_picker('Buffer Commits'),
+            git_commits = commit_picker('Commits'),
             live_grep = {
                 prompt_title = 'Grep (<C-space>:select,<A-a>:cc-context)',
                 path_display = { shorten = 3 },

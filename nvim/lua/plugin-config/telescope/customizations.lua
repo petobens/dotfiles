@@ -18,6 +18,15 @@ function M.setup()
     end
 
     -- Autocmds
+    vim.api.nvim_create_autocmd('User', {
+        desc = 'Clear the previous Telescope selection before loading results',
+        group = vim.api.nvim_create_augroup('telescope_selection', { clear = true }),
+        pattern = 'TelescopeFindPre',
+        callback = function()
+            -- Native Git actions read this even before the first result arrives
+            require('telescope.state').set_global_key('selected_entry', nil)
+        end,
+    })
     vim.api.nvim_create_autocmd('FileType', {
         desc = 'Telescope prompt customizations',
         group = vim.api.nvim_create_augroup('telescope_prompt', { clear = true }),
