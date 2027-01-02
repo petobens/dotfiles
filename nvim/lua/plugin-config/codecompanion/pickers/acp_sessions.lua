@@ -13,7 +13,7 @@ local M = {}
 
 local TITLE_WIDTH = picker_helpers.TITLE_WIDTH + 10
 local ICONS = {
-    current = '*',
+    current = picker_helpers.CURRENT_MARKER,
     loaded = '○',
     clock = '',
 }
@@ -80,7 +80,7 @@ local function make_display(entries)
     return function(picker_entry)
         local e = picker_entry.value
         local status = state_helpers.turn_states[e.status]
-        local prefix = e.marker .. status.icon
+        local prefix = e.marker .. ' ' .. status.icon
         local icon = state_helpers.provider_icon(e.adapter)
         local title = picker_helpers.pad_right(e.display_title, title_w)
         local model = picker_helpers.pad_right(e.display_model, model_w)
@@ -109,10 +109,15 @@ local function make_display(entries)
             meta,
             cwd
         )
-        local model_end = #prefix + 1 + #icon + 2 + #title + 2 + #model
+        local title_start = #prefix + 1 + #icon + 2
+        local title_end = title_start + #title
+        local model_end = title_end + 2 + #model
+        local current = e.marker == ICONS.current
         return line,
             {
-                { { #e.marker, #prefix }, status.hl },
+                { { 0, #e.marker }, current and 'Title' or 'Comment' },
+                { { #e.marker + 1, #prefix }, status.hl },
+                { { title_start, title_end }, current and 'Title' or 'Normal' },
                 { { model_end + 1, #line }, 'Comment' },
             }
     end

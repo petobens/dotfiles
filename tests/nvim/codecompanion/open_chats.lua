@@ -17,8 +17,18 @@ local function chat(title)
 end
 
 vim.o.columns, vim.o.lines = 200, 50
+local tmux = vim.env.TMUX
+vim.env.TMUX = nil
 local source = chat('Fix session restore and review picker')
 local best = chat('Review')
+local cc = require('codecompanion')
+local get_chat = cc.buf_get_chat
+cc.buf_get_chat = function(buf)
+    if buf == source then
+        return { adapter = { name = 'codex', defaults = { model = 'gpt-5.5' } } }
+    end
+    return get_chat(buf)
+end
 api.nvim_buf_set_lines(source, 0, -1, false, vim.tbl_map(tostring, vim.fn.range(1, 100)))
 open_chats.browse({ bufnr = source })
 local prompt = api.nvim_get_current_buf()
@@ -65,6 +75,16 @@ assert(
 assert(picker.manager:get_entry(1).value.bufnr == best, 'expected attention first')
 assert(picker:get_selection().value.bufnr == source, 'refresh moved the selection')
 assert(line() == 30, 'refresh moved the preview')
+assert(vim.startswith(picker:get_selection():display(), '◆ '))
+assert(api.nvim_win_get_width(picker.results_win) > api.nvim_win_get_width(preview))
+picker:set_prompt('codex', true)
+assert(
+    vim.wait(1000, function()
+        local row = picker.manager:get_entry(1)
+        return picker.manager:num_results() == 1 and row.value.model == 'gpt-5.5'
+    end),
+    'provider search missed the Neovim chat'
+)
 picker:set_prompt('review', true)
 assert(
     vim.wait(1000, function()
@@ -73,6 +93,7 @@ assert(
     'search did not select best match'
 )
 actions.select_default(prompt)
+cc.buf_get_chat = get_chat
 assert(opened == best, 'opened the wrong chat')
 
 local third = chat('Another review')
@@ -105,3 +126,52 @@ for _, buf in ipairs({ source, best, third }) do
     registry.remove(buf)
     api.nvim_buf_delete(buf, { force = true })
 end
+
+-- The picker also works when all agents are outside Neovim
+local system = vim.system
+vim.env.TMUX = 'test'
+local panes = table.concat({
+    '$1:@1.%2\t20\tfish\tdev:1.1\t/tmp',
+    '$1:@2.%3\t30\tcodex\tdev:2.1\t/tmp/my repo',
+    '$2:@3.%4\t40\tfish\tother:1.2\t/tmp',
+    '$3:@3.%4\t40\tfish\tlinked:1.2\t/tmp',
+}, '\n')
+local switched
+vim.system = function(cmd, ...)
+    local output
+    if cmd[1] == 'ps' then
+        output = '20 21 20 codex\n40 40 40 claude\n'
+    elseif cmd[1] ~= 'tmux' then
+        return system(cmd, ...)
+    elseif cmd[2] == 'list-panes' then
+        assert(cmd[#cmd]:find('#{session_id}:#{window_id}.#{pane_id}', 1, true))
+        output = panes
+    elseif cmd[2] == 'capture-pane' then
+        output = 'Preview ' .. cmd[#cmd]
+    else
+        assert(cmd[2] == 'switch-client')
+        switched = cmd[#cmd]
+    end
+    return {
+        wait = function()
+            return { code = 0, stdout = output }
+        end,
+    }
+end
+open_chats.browse()
+prompt = api.nvim_get_current_buf()
+picker = require('telescope.actions.state').get_current_picker(prompt)
+assert(vim.wait(1000, function()
+    return picker.manager and picker.manager:num_results() == 3
+end))
+assert(picker.manager:get_entry(1).value.cwd == '/tmp/my repo')
+assert(picker.manager:get_entry(2).value.title == 'other:1.2')
+assert(picker.manager:get_entry(3).value.title == 'linked:1.2')
+picker:set_prompt('claude other', true)
+assert(vim.wait(1000, function()
+    local buf = api.nvim_win_get_buf(picker.layout.preview.winid)
+    return api.nvim_buf_get_lines(buf, 0, 1, false)[1] == 'Preview $2:@3.%4'
+end))
+actions.select_default(prompt)
+assert(switched == '$2:@3.%4')
+vim.system, vim.env.TMUX = system, tmux

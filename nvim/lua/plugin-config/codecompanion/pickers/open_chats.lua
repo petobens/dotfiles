@@ -14,6 +14,10 @@ local M = {}
 local TITLE_WIDTH = picker_helpers.TITLE_WIDTH
 local priority = { attention = 1, stopped = 2, ready = 3, running = 4 }
 
+local function tmux(...)
+    return vim.system({ 'tmux', ... }, { text = true }):wait(1000)
+end
+
 -- Picker rows and preview
 local function make_display(entries)
     local model_w, title_w, number_w, progress_w = 0, 0, 0, 0
@@ -28,7 +32,7 @@ local function make_display(entries)
 
     return function(picker_entry)
         local e = picker_entry.value
-        local active = e.active and '*' or ' '
+        local marker = e.active and picker_helpers.CURRENT_MARKER or ' '
         local turn_state = state_helpers.turn_states[e.status]
         local status = turn_state.icon
         local icon = state_helpers.provider_icon(e.adapter_name)
@@ -37,8 +41,8 @@ local function make_display(entries)
         local number = pad_right(e.chat_number, number_w)
         local cwd = e.cwd and vim.fn.fnamemodify(e.cwd, ':~') or ''
         local line = string.format(
-            '%s%s %s  %s  %s  %s%s%s  %s',
-            active,
+            '%s %s %s  %s  %s  %s%s%s  %s',
+            marker,
             status,
             icon,
             model,
@@ -54,11 +58,11 @@ local function make_display(entries)
 
         return line,
             {
-                { { 0, #active }, e.active and 'TelescopeSelection' or 'Comment' },
-                { { #active, #active + #status }, turn_state.hl },
+                { { 0, #marker }, 'Title' },
+                { { #marker + 1, #marker + 1 + #status }, turn_state.hl },
                 {
                     { title_start, title_end },
-                    e.active and 'TelescopeSelection' or 'Normal',
+                    e.active and 'Title' or 'Normal',
                 },
                 { { title_end + 1, #line }, 'Comment' },
             }
@@ -66,15 +70,22 @@ local function make_display(entries)
 end
 
 local function make_preview(self, entry)
-    local source = entry.value.bufnr
-    if not vim.api.nvim_buf_is_loaded(source) then
-        return
-    end
     local buf, win = self.state.bufnr, self.state.winid
-    local tick = vim.api.nvim_buf_get_changedtick(source)
-    if entry.preview_buf == buf and entry.preview_tick == tick then
+    local source, pane = entry.value.bufnr, entry.value.pane
+    local version
+    if pane then
+        local result = tmux('capture-pane', '-p', '-t', pane)
+        version = result.code == 0 and result.stdout or 'Pane unavailable'
+    elseif vim.api.nvim_buf_is_loaded(source) then
+        version = vim.api.nvim_buf_get_changedtick(source)
+    else
         return
     end
+    if entry.preview_buf == buf and entry.preview_version == version then
+        return
+    end
+    local lines = pane and vim.split(version:gsub('%s+$', ''), '\n')
+        or vim.api.nvim_buf_get_lines(source, 0, -1, false)
 
     -- Follow new output only while the reader is at the bottom
     local view
@@ -84,12 +95,11 @@ local function make_preview(self, entry)
     then
         view = vim.api.nvim_win_call(win, vim.fn.winsaveview)
     end
-    local lines = vim.api.nvim_buf_get_lines(source, 0, -1, false)
     vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
-    if entry.preview_buf ~= buf then
+    if not pane and entry.preview_buf ~= buf then
         vim.bo[buf].filetype = 'codecompanion'
     end
-    entry.preview_buf, entry.preview_tick = buf, tick
+    entry.preview_buf, entry.preview_version = buf, version
 
     -- Telescope may have switched previews by the time the buffer is displayed
     vim.schedule(function()
@@ -139,7 +149,7 @@ local function elapsed(bufnr, status)
     return string.format('%d:%02d', math.floor(seconds / 60), seconds % 60)
 end
 
-local function collect_entries(current_chat, cwd)
+local function chat_entries(current_chat, cwd)
     local current_bufnr = current_chat and current_chat.bufnr
     local entries = {}
 
@@ -184,6 +194,66 @@ local function collect_entries(current_chat, cwd)
     return entries
 end
 
+-- Fish wrappers can keep the shell as the foreground process group leader
+local function fish_agents()
+    local cmd = { 'ps', '-C', 'codex,claude', '-o', 'ppid=,pgid=,tpgid=,comm=' }
+    local result = vim.system(cmd, { text = true }):wait(1000)
+    local agents = {}
+    for parent, group, foreground, name in
+        result.stdout:gmatch('(%d+)%s+(%d+)%s+(%d+)%s+(%S+)')
+    do
+        if group == foreground then
+            agents[parent] = name
+        end
+    end
+    return agents
+end
+
+-- A linked window can show the same pane in multiple sessions
+local pane_format = table.concat({
+    '#{session_id}:#{window_id}.#{pane_id}',
+    '#{pane_pid}',
+    '#{pane_current_command}',
+    '#S:#I.#P',
+    '#{pane_current_path}',
+}, '\t')
+
+local function agent_entries(chat, cwd)
+    local entries = chat_entries(chat, cwd)
+    if cwd or not vim.env.TMUX then
+        return entries
+    end
+    local result =
+        tmux('list-panes', '-a', '-f', '#{==:#{pane_dead},0}', '-F', pane_format)
+    if result.code ~= 0 then
+        return entries
+    end
+
+    local children
+    for line in result.stdout:gmatch('[^\n]+') do
+        local pane, pid, command, location, path = unpack(vim.split(line, '\t'))
+        if command == 'fish' then
+            children = children or fish_agents()
+            command = children[pid]
+        end
+        if command == 'codex' or command == 'claude' then
+            entries[#entries + 1] = {
+                pane = pane,
+                adapter_name = command,
+                model = command,
+                chat_number = 'tmux',
+                title = location,
+                display_title = location,
+                cwd = path,
+                status = 'idle',
+                elapsed = '',
+                progress = '',
+            }
+        end
+    end
+    return entries
+end
+
 -- Chat navigation
 local function open_chat(entry)
     entry.open()
@@ -206,7 +276,7 @@ function M.next_actionable()
     local current = vim.api.nvim_get_current_buf()
     -- Cycle by buffer number within the highest priority group
     local target
-    for _, entry in ipairs(collect_entries()) do
+    for _, entry in ipairs(chat_entries()) do
         if not priority[entry.status] or (target and entry.status ~= target.status) then
             break
         end
@@ -225,12 +295,12 @@ end
 
 -- Open chat picker
 function M.browse(chat, cwd, create_chat)
-    local entries = collect_entries(chat, cwd)
+    local entries = agent_entries(chat, cwd)
     if #entries == 0 then
         if create_chat then
             return create_chat(cwd)
         end
-        vim.notify('No open CodeCompanion chats', vim.log.levels.INFO)
+        vim.notify('No open chats or tmux agents', vim.log.levels.INFO)
         return
     elseif cwd and #entries == 1 then
         return open_chat(entries[1])
@@ -250,14 +320,20 @@ function M.browse(chat, cwd, create_chat)
         return finders.new_table({
             results = entries,
             entry_maker = function(e)
-                local row = rows[e.bufnr] or {}
-                rows[e.bufnr] = row
+                local key = e.pane or e.bufnr
+                local row = rows[key] or {}
+                rows[key] = row
                 row.value = e
                 row.display = display
-                row.ordinal = table.concat(
-                    { e.model, e.title, e.cwd or '', e.bufnr, e.progress },
-                    ' '
-                )
+                row.ordinal = table.concat({
+                    e.adapter_name or '',
+                    e.model,
+                    e.title,
+                    e.cwd or '',
+                    key,
+                    e.pane and 'tmux' or 'nvim',
+                    e.progress,
+                }, ' ')
                 return row
             end,
         })
@@ -270,18 +346,20 @@ function M.browse(chat, cwd, create_chat)
             if not vim.api.nvim_buf_is_loaded(prompt_bufnr) then
                 return
             end
-            local updated = collect_entries(chat, cwd)
+            local updated = agent_entries(chat, cwd)
             local row = picker:get_selection()
             if not vim.deep_equal(entries, updated) then
                 entries = updated
                 picker.selection_strategy = 'follow'
                 picker:refresh(finder())
-            elseif row and row.preview_tick then
+            elseif row and row.value.pane then
+                picker:refresh_previewer()
+            elseif row and row.preview_version then
                 -- Output can change without changing any picker columns
                 local buf = row.value.bufnr
                 if
                     vim.api.nvim_buf_is_loaded(buf)
-                    and vim.api.nvim_buf_get_changedtick(buf) ~= row.preview_tick
+                    and vim.api.nvim_buf_get_changedtick(buf) ~= row.preview_version
                 then
                     picker:refresh_previewer()
                 end
@@ -293,7 +371,23 @@ function M.browse(chat, cwd, create_chat)
         -- Telescope's global selection can still belong to the previous picker
         actions.select_default:replace(function()
             local row = picker:get_selection()
-            local entry = row and registry.get(row.value.bufnr)
+            if not row then
+                return
+            end
+            local pane = row.value.pane
+            if pane then
+                actions.close(prompt_bufnr)
+                local result = tmux('switch-client', '-t', pane)
+                if result.code ~= 0 then
+                    local message = vim.trim(result.stderr)
+                    vim.notify(
+                        message ~= '' and message or 'Cannot switch tmux pane',
+                        vim.log.levels.WARN
+                    )
+                end
+                return
+            end
+            local entry = registry.get(row.value.bufnr)
             if entry then
                 actions.close(prompt_bufnr)
                 open_chat(entry)
@@ -303,7 +397,9 @@ function M.browse(chat, cwd, create_chat)
         local function with_chat(action)
             return function()
                 local row = picker:get_selection()
-                local selected = row and codecompanion.buf_get_chat(row.value.bufnr)
+                local selected = row
+                    and row.value.bufnr
+                    and codecompanion.buf_get_chat(row.value.bufnr)
                 if selected then
                     actions.close(prompt_bufnr)
                     action(selected, row.value.title)
@@ -345,8 +441,12 @@ function M.browse(chat, cwd, create_chat)
     -- Picker setup
     pickers
         .new({}, {
-            prompt_title = (cwd and 'Worktree chats' or 'Open CodeCompanion Chats')
-                .. ' (tmux: Alt+1 Codex, Alt+2 Claude | Alt+r rename)',
+            prompt_title = string.format(
+                '%s (%s current | Chats: Alt+1 Codex, Alt+2 Claude, Alt+r rename)',
+                cwd and 'Worktree chats' or 'Open agents',
+                picker_helpers.CURRENT_MARKER
+            ),
+            layout_config = { preview_width = 0.32 },
             finder = finder(),
             on_complete = {
                 function(picker)
@@ -356,7 +456,7 @@ function M.browse(chat, cwd, create_chat)
             },
             previewer = previewers.new_buffer_previewer({
                 get_buffer_by_name = function(_, entry)
-                    return tostring(entry.value.bufnr)
+                    return entry.value.pane or tostring(entry.value.bufnr)
                 end,
                 define_preview = make_preview,
             }),

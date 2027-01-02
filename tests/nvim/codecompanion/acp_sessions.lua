@@ -64,8 +64,8 @@ end
 assert(vim.wait(1000, function()
     return visible('old-b')
 end))
-assert(visible('*' .. state.turn_states.waiting.icon))
-assert(visible('○' .. state.turn_states.running.icon))
+assert(visible('◆ ' .. state.turn_states.waiting.icon))
+assert(visible('○ ' .. state.turn_states.running.icon))
 assert(picker.manager:get_entry(3):display():sub(1, 2) == '  ', 'marked a closed session')
 picker:add_selection(picker:get_row(3))
 picker:add_selection(picker:get_row(4))
@@ -75,7 +75,7 @@ assert(selected.value.session_id == 'other')
 state.set_turn_state(other.bufnr, 'attention')
 assert(
     vim.wait(2500, function()
-        return visible('○' .. state.turn_states.attention.icon)
+        return visible('○ ' .. state.turn_states.attention.icon)
     end),
     'session status did not refresh'
 )
@@ -98,12 +98,12 @@ require('telescope.builtin').resume()
 prompt = api.nvim_get_current_buf()
 picker = require('telescope.actions.state').get_current_picker(prompt)
 assert(vim.wait(1000, function()
-    return visible('○' .. state.turn_states.running.icon)
+    return visible('○ ' .. state.turn_states.running.icon)
 end))
 state.set_turn_state(other.bufnr, 'ready')
 assert(
     vim.wait(2500, function()
-        return visible('○' .. state.turn_states.ready.icon)
+        return visible('○ ' .. state.turn_states.ready.icon)
     end),
     'resumed picker stopped refreshing'
 )

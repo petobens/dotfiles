@@ -2,6 +2,7 @@
 local M = {}
 
 M.TITLE_WIDTH = 80
+M.CURRENT_MARKER = '◆'
 
 -- Collapse whitespace and truncate `text` to `width` display columns, appending
 -- an ellipsis when it overflows

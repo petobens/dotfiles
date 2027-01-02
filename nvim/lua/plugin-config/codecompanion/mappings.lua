@@ -303,7 +303,7 @@ local function setup_chat_mappings(e)
 
     vim.keymap.set({ 'i', 'n' }, '<A-b>', function()
         open_chats.browse(chat)
-    end, { buf = bufnr, desc = 'Browse open CodeCompanion chats' })
+    end, { buf = bufnr, desc = 'Browse chats and tmux agents' })
 
     vim.keymap.set('i', '<A-g>', browse_worktrees, {
         buf = bufnr,
@@ -441,7 +441,7 @@ local function setup_global_mappings()
     vim.keymap.set('n', '<Leader>cb', function()
         open_chats.browse(codecompanion.buf_get_chat(0))
     end, {
-        desc = '[C]hat [b]uffers: browse open CodeCompanion chats',
+        desc = '[C]hat [b]uffers: browse chats and tmux agents',
     })
 
     vim.keymap.set('n', '<Leader>cf', open_chats.next_actionable, {
