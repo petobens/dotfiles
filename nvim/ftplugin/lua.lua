@@ -1,4 +1,4 @@
-local overseer = require('overseer')
+local run = require('run_file')
 local toggleterm = require('toggleterm')
 
 -- Options
@@ -7,54 +7,9 @@ vim.opt_local.foldmethod = 'manual'
 vim.opt_local.foldexpr = ''
 
 -- Running
-local function _parse_qf(qf_title, active_window_id)
-    local current_qf = vim.fn.getqflist()
-    local new_qf = {}
-    for _, v in ipairs(current_qf) do
-        if v.valid > 0 or v.text ~= '' then
-            if v.lnum > 0 then
-                v.type = 'E'
-            end
-            table.insert(new_qf, v)
-        end
-    end
-    if #new_qf > 0 then
-        vim.fn.setqflist({}, ' ', { items = new_qf, title = qf_title })
-        vim.cmd.copen()
-        if vim.api.nvim_win_is_valid(active_window_id) then
-            vim.api.nvim_set_current_win(active_window_id)
-        end
-    end
-end
-
-local function run_overseer()
-    local current_win_id = vim.api.nvim_get_current_win()
-    vim.cmd.update({ mods = { silent = true, noautocmd = true } })
-    overseer.run_task({ name = 'run_lua' }, function(task)
-        if not task then
-            return
-        end
-        vim.cmd.cclose()
-        task:subscribe('on_complete', function()
-            _parse_qf(task.metadata.run_cmd, current_win_id)
-        end)
-    end)
-end
-
 local function run_toggleterm()
     vim.cmd.update({ mods = { silent = true, noautocmd = true } })
     toggleterm.exec('nvim -l ' .. vim.fn.shellescape(vim.api.nvim_buf_get_name(0)))
-end
-
-local function run_tmux_pane()
-    if not vim.env.TMUX then
-        return
-    end
-    local bufname = vim.api.nvim_buf_get_name(0)
-    local cwd = vim.fs.dirname(bufname)
-    local fname = vim.fs.basename(bufname)
-    local sh_cmd = 'nvim -l ' .. vim.fn.shellescape(fname) .. '; read -n 1 -s'
-    vim.system({ 'tmux', 'new-window', '-c', cwd, '-n', fname, 'bash', '-c', sh_cmd })
 end
 
 vim.api.nvim_buf_create_user_command(0, 'RunVisualLua', function()
@@ -69,14 +24,14 @@ end, { range = true, desc = 'Run selected Lua lines' })
 vim.keymap.set(
     { 'n', 'i' },
     '<F7>',
-    run_overseer,
+    run.overseer('run_lua'),
     { buf = 0, desc = 'Run lua with Overseer' }
 )
 
 vim.keymap.set(
     { 'n', 'i' },
     '<F5>',
-    run_tmux_pane,
+    run.tmux('nvim -l', 'read -n 1 -s'),
     { buf = 0, desc = 'Run lua in tmux pane' }
 )
 

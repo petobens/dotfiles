@@ -1,5 +1,6 @@
 local builtin = require('telescope.builtin')
 local overseer = require('overseer')
+local run = require('run_file')
 local toggleterm = require('toggleterm')
 local u = require('utils')
 
@@ -40,51 +41,17 @@ local function _project_root()
 end
 
 -- Running
-local function _parse_qf(task_metadata, active_window_id)
-    local pdb = false
-
-    local current_qf = vim.fn.getqflist()
-    local new_qf = {}
-    for _, v in ipairs(current_qf) do
-        if v.valid > 0 or v.text ~= '' then
-            table.insert(new_qf, v)
-            if string.match(v.text, 'bdb.BdbQuit') then
-                pdb = true
-            end
-        end
-    end
-
-    if next(new_qf) ~= nil then
-        vim.fn.setqflist({}, ' ', { items = new_qf, title = task_metadata.run_cmd })
-        if not pdb then
-            vim.cmd.copen()
-        end
-        if vim.api.nvim_win_is_valid(active_window_id) then
-            vim.api.nvim_set_current_win(active_window_id)
-        end
-    end
-end
-
-local function run_overseer(task_name)
-    local current_win_id = vim.api.nvim_get_current_win()
-    vim.cmd.update({ mods = { silent = true, noautocmd = true } })
-
-    overseer.run_task({ name = string.format('%s', task_name) }, function(task)
-        if not task then
-            return
-        end
-        vim.cmd.cclose()
-        task:subscribe('on_complete', function()
-            _parse_qf(task.metadata, current_win_id)
+local function show_python_output(items, title, action)
+    vim.fn.setqflist({}, action or 'r', { items = items, title = title })
+    if
+        not vim.iter(items):any(function(item)
+            return item.text:find('bdb.BdbQuit', 1, true)
         end)
-    end)
-
-    if vim.api.nvim_get_mode().mode == 'i' then
-        vim.cmd.stopinsert()
+    then
+        vim.cmd.copen()
     end
 end
 
--- Resolve before Fish startup puts user tools ahead of the active environment
 local function terminal_command(name)
     local path = vim.fn.exepath(name)
     return path ~= '' and vim.fn.shellescape(path) or name
@@ -99,76 +66,48 @@ local function run_toggleterm(post_mortem_mode)
         cmd = cmd .. ' -m pdb -cc'
     end
     -- If we have an ipython terminal open, use %run instead
-    local ttt = require('toggleterm.terminal')
-    local term_info = ttt.get(1)
+    local term_info = require('toggleterm.terminal').get(1)
     if term_info and term_info.is_ipython then
         cmd = '%run'
     end
 
-    toggleterm.exec(cmd .. ' ' .. vim.fn.shellescape(vim.api.nvim_buf_get_name(0)))
+    toggleterm.exec(cmd .. ' ' .. vim.fn.shellescape(vim.api.nvim_buf_get_name(0)), 1)
 end
 
 local function run_ipython(mode)
     vim.cmd.update({ mods = { silent = true, noautocmd = true } })
     local fname = vim.api.nvim_buf_get_name(0)
-    local ttt = require('toggleterm.terminal')
-    local term_info = ttt.get(1)
-    local is_open = term_info ~= nil and term_info:is_open() or false
-
-    if not is_open then
-        local ipython = ttt.Terminal:new({
-            cmd = terminal_command('ipython'),
-            hidden = false,
-        })
-        ipython.is_ipython = true
-        ipython:toggle()
-        vim.cmd.wincmd('p')
+    -- ToggleTerm sends lines and visual selections to terminal 1 by default
+    local terminals = require('toggleterm.terminal')
+    local term = terminals.get(1)
+    if not term then
+        term = terminals.Terminal:new({ id = 1, cmd = terminal_command('ipython') })
+        term.is_ipython = true
+    end
+    if not term:is_open() then
+        local source = vim.api.nvim_get_current_win()
+        term:open()
+        vim.api.nvim_set_current_win(source)
         vim.cmd.stopinsert()
-    elseif term_info and not term_info.is_ipython then
-        toggleterm.exec(terminal_command('ipython'))
-        term_info.is_ipython = true
+    end
+    if not term.is_ipython then
+        term:send(terminal_command('ipython'), true)
+        term.is_ipython = true
     end
 
     if mode == 'open' then
         return
     elseif mode == 'module' then
-        toggleterm.exec('%run ' .. vim.fn.shellescape(fname))
+        term:send('%run ' .. vim.fn.shellescape(fname), true)
     elseif mode == 'line' then
         vim.cmd.ToggleTermSendCurrentLine()
     elseif mode == 'selection' then
         vim.cmd.normal({ '\27', bang = true }) -- leave visual mode to set <,> marks
         vim.cmd.ToggleTermSendVisualLines()
     elseif mode == 'reset' then
-        vim.cmd.TermExec('cmd="\\%reset -f"')
+        term:send('%reset -f', true)
     elseif mode == 'carriage' then
-        local current_win_id = vim.api.nvim_get_current_win()
-        vim.fn.win_gotoid(vim.fn.bufwinid('ipython'))
-        vim.api.nvim_input('<CR>')
-        vim.defer_fn(function()
-            vim.api.nvim_set_current_win(current_win_id)
-        end, 100)
-    end
-end
-
-local function run_tmux_pane(debug_mode)
-    if not vim.env.TMUX then
-        return
-    end
-
-    local python_cmd = 'python'
-    debug_mode = debug_mode or false
-    if debug_mode then
-        python_cmd = python_cmd .. ' -m pdb -cc'
-    end
-
-    local bufname = vim.api.nvim_buf_get_name(0)
-    local cwd = vim.fs.dirname(bufname)
-    local fname = vim.fs.basename(bufname)
-    local sh_cmd = python_cmd .. ' ' .. vim.fn.shellescape(fname) .. '; read -r'
-    vim.system({ 'tmux', 'new-window', '-c', cwd, '-n', fname, 'bash', '-c', sh_cmd })
-
-    if vim.api.nvim_get_mode().mode == 'i' then
-        vim.cmd.stopinsert()
+        term:send('', true)
     end
 end
 
@@ -179,14 +118,20 @@ local function tmux2qf(cmd_opt)
         { text = true }
     )
         :wait()
-    vim.fn.setqflist({}, ' ', {
-        lines = vim.split(result.stdout or '', '\n', { plain = true }),
+    if result.code ~= 0 then
+        return vim.notify(vim.trim(result.stderr), vim.log.levels.WARN)
+    end
+    local parsed = vim.fn.getqflist({
+        lines = vim.split(result.stdout, '\n', { plain = true, trimempty = true }),
         efm = _G.OverseerConfig.python_errorformat,
     })
-    _parse_qf(
-        { run_cmd = 'Tmux Window: ' .. tmux_win_nr },
-        vim.api.nvim_get_current_win()
-    )
+    local items = run.quickfix_items(parsed.items)
+    if #items == 0 then
+        return
+    end
+    local win = vim.api.nvim_get_current_win()
+    show_python_output(items, 'Tmux Window: ' .. tmux_win_nr, ' ')
+    vim.api.nvim_set_current_win(win)
 end
 vim.api.nvim_buf_create_user_command(0, 'Tmux2Qf', tmux2qf, {
     nargs = 1,
@@ -361,20 +306,26 @@ end
 
 -- Mappings
 ---- Background running
-vim.keymap.set({ 'n', 'i' }, '<F7>', function()
-    run_overseer('run_python')
-end, { buf = 0, desc = 'Run Python with Overseer' })
+vim.keymap.set(
+    { 'n', 'i' },
+    '<F7>',
+    run.overseer('run_python', show_python_output),
+    { buf = 0, desc = 'Run Python with Overseer' }
+)
 
 vim.keymap.set(
     { 'n', 'i' },
     '<F5>',
-    run_tmux_pane,
+    run.tmux('python', 'read -r'),
     { buf = 0, desc = 'Run Python in tmux pane' }
 )
 
-vim.keymap.set({ 'n', 'i' }, '<F6>', function()
-    run_tmux_pane(true)
-end, { buf = 0, desc = 'Run Python in tmux pane (debug)' })
+vim.keymap.set(
+    { 'n', 'i' },
+    '<F6>',
+    run.tmux('python -m pdb -cc', 'read -r'),
+    { buf = 0, desc = 'Run Python in tmux pane (debug)' }
+)
 
 ---- Interactive running
 vim.keymap.set(
@@ -439,9 +390,12 @@ vim.keymap.set(
 )
 
 ---- prek
-vim.keymap.set('n', '<Leader>rh', function()
-    run_overseer('run_prek')
-end, { buf = 0, desc = '[R]un prek [h]ooks with Overseer' })
+vim.keymap.set(
+    'n',
+    '<Leader>rh',
+    run.overseer('run_prek', show_python_output),
+    { buf = 0, desc = '[R]un prek [h]ooks with Overseer' }
+)
 
 ---- Virtual Envs
 vim.keymap.set('n', '<Leader>va', function()

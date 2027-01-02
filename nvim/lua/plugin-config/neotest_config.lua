@@ -6,7 +6,7 @@ local diagnostic_namespace = vim.api.nvim_create_namespace('neotest')
 local function set_output_window_layout()
     vim.cmd.wincmd('J')
     vim.cmd.resize('15')
-    vim.cmd.set('winfixheight')
+    vim.opt_local.winfixheight = true
 end
 
 local function is_qf_duplicate(entry, entries)
@@ -19,23 +19,20 @@ local function is_qf_duplicate(entry, entries)
 end
 
 local function _parse_neotest_output(task, last_winid)
-    -- Set the diagnostic qf
+    -- Overseer can dispose of a task before the scheduled callback runs
+    local output = task:get_bufnr()
+    if not output or not vim.api.nvim_buf_is_loaded(output) then
+        return
+    end
     local diagnostics =
         vim.diagnostic.get(task.bufnr, { namespace = diagnostic_namespace })
-    local qf_diagnostic = vim.diagnostic.toqflist(diagnostics)
-    local diagnostic_entries = {}
-    for _, v in ipairs(qf_diagnostic) do
-        table.insert(
-            diagnostic_entries,
-            { bufnr = v.bufnr, lnum = v.lnum, text = v.text }
-        )
-    end
+    local qf = vim.diagnostic.toqflist(diagnostics)
 
     -- Open output when pytest shows captured stdout or the coverage header
     local has_output, pdb = false, false
-    local lines = vim.api.nvim_buf_get_lines(task:get_bufnr(), 0, -1, true)
-    for _, line in ipairs(lines) do
-        if task.ft == 'python' then
+    local lines = vim.api.nvim_buf_get_lines(output, 0, -1, true)
+    if task.ft == 'python' then
+        for _, line in ipairs(lines) do
             if
                 not has_output
                 and (
@@ -55,29 +52,17 @@ local function _parse_neotest_output(task, last_winid)
         end
     end
 
-    -- Parse output into quickfix items, then merge with diagnostics avoiding repeats
-    local efm = { python = [[%E%f:%l:\ %m,%-G%.%#,]] }
-    vim.fn.setqflist({}, ' ', {
+    -- Parse without pushing an intermediate list onto the quickfix stack
+    local parsed = vim.fn.getqflist({
         lines = lines,
-        efm = efm[task.ft],
+        efm = task.ft == 'python' and [[%E%f:%l:\ %m,%-G%.%#,]] or nil,
     })
-    local qf_output = {}
-    for _, v in ipairs(vim.fn.getqflist()) do
-        if not is_qf_duplicate(v, diagnostic_entries) then
-            table.insert(qf_output, v)
-        end
-    end
+    local additional = vim.tbl_filter(function(entry)
+        return not is_qf_duplicate(entry, qf)
+    end, parsed.items)
+    vim.list_extend(qf, additional)
 
-    -- If we have output then open it
-    if has_output then
-        require('overseer').run_action(task, 'open hsplit')
-        vim.defer_fn(function()
-            vim.cmd.stopinsert()
-        end, 5)
-        set_output_window_layout()
-        vim.opt_local.modifiable = true
-        vim.cmd.normal({ args = { 'kdGggG' }, bang = true, mods = { silent = true } })
-        vim.opt_local.modifiable = false
+    if has_output and require('plugin-config.overseer_config').open_output(task) then
         vim.keymap.set('n', 'q', function()
             local calling_winid = _G.LastWinId
             vim.cmd.close()
@@ -88,23 +73,17 @@ local function _parse_neotest_output(task, last_winid)
         })
     end
 
-    -- Combine both qf lists and open qf if needed
-    local qf = vim.list_extend(qf_diagnostic, qf_output)
-    if not vim.tbl_isempty(qf) then
-        vim.fn.setqflist({}, ' ', { title = task.name, items = qf })
-        if not pdb then
-            vim.cmd.copen()
-            vim.api.nvim_set_current_win(last_winid)
-        else
-            -- Reset qf and diagnostics
-            vim.fn.setqflist({})
-            vim.cmd.cclose()
-            if diagnostics and diagnostics[1] then
-                vim.defer_fn(function()
-                    vim.diagnostic.reset(diagnostic_namespace, task.bufnr)
-                end, 100)
-            end
+    vim.fn.setqflist({}, ' ', { title = task.name, items = pdb and {} or qf })
+    if pdb then
+        vim.cmd.cclose()
+        if #diagnostics > 0 then
+            vim.defer_fn(function()
+                vim.diagnostic.reset(diagnostic_namespace, task.bufnr)
+            end, 100)
         end
+    elseif #qf > 0 then
+        vim.cmd.copen()
+        vim.api.nvim_set_current_win(last_winid)
     end
 end
 
