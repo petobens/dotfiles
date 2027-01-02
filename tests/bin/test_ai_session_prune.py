@@ -8,6 +8,19 @@ from unittest.mock import patch
 pruner = runpy.run_path(str(Path(__file__).parents[2] / "bin/ai_session_prune"))
 
 
+def test_linked_project(tmp_path: Path) -> None:
+    """Skip transcripts and artifacts outside the Claude project tree."""
+    projects = tmp_path / "projects"
+    projects.mkdir()
+    external = tmp_path / "external"
+    external.mkdir()
+    (projects / "linked").symlink_to(external)
+    (external / "session.jsonl").touch()
+    (external / "00000000-0000-0000-0000-000000000000").mkdir()
+    assert not list(pruner["claude_paths"](projects, "*.jsonl"))
+    assert pruner["remove_session_dirs"](projects, True) == 0
+
+
 def test_partial_session(tmp_path: Path) -> None:
     """Keep incomplete exchanges, including interrupted work after a reply."""
     path = tmp_path / "session.jsonl"

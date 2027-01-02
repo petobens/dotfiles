@@ -41,6 +41,8 @@ open_tunnel() {
 
     printf 'Opening the Internal Data tunnel...\n' >&2
     local log=$MUTT_PG_DIR/log pid attempt
+    # Discard any previous readiness message before starting the background job
+    : > "$log"
     # The tunnel closes after 20 idle minutes, so reopen it on the same port
     # while the main script runs. Stop when AWS fails, for example once SSO
     # expires, so the next query logs in again
@@ -50,15 +52,15 @@ open_tunnel() {
         ssm start-session --target "$MUTT_PG_BASTION" \
         --document-name AWS-StartPortForwardingSessionToRemoteHost \
         --parameters "host=$MUTT_PG_HOST,portNumber=5432,localPortNumber=$PGPORT" \
-        < /dev/null > "$log" 2>&1 &
+        < /dev/null >> "$log" 2>&1 &
     pid=$!
     printf '%s\n' "$pid" > "$MUTT_PG_DIR/pid"
     for ((attempt = 0; attempt < 120; attempt++)); do
-        if grep -q 'Waiting for connections' "$log"; then
-            return
-        fi
         if ! kill -0 "$pid" 2> /dev/null; then
             break
+        fi
+        if grep -q 'Waiting for connections' "$log"; then
+            return
         fi
         sleep 0.5
     done

@@ -10,7 +10,9 @@ import json
 import re
 import shutil
 import time
+from collections.abc import Iterator
 from pathlib import Path
+from stat import S_ISREG
 
 AGE_DAYS = 60
 MAX_SINGLE_EXCHANGE_TEXT_SIZE = 128 * 1024
@@ -220,11 +222,18 @@ def small_single_exchange(path: Path, adapter: str) -> bool:
     return replied
 
 
+def claude_paths(root: Path, pattern: str) -> Iterator[Path]:
+    """Never follow a linked project directory outside the session tree."""
+    for project in root.glob("*"):
+        if project.is_dir(follow_symlinks=False):
+            yield from project.glob(pattern)
+
+
 def remove_session_dirs(root: Path, dry_run: bool) -> int:
     """Remove Claude session artifact directories below a session root."""
     removed = 0
-    for path in root.glob("*/*"):
-        if not path.is_dir() or not UUID_RE.match(path.name):
+    for path in claude_paths(root, "*"):
+        if not path.is_dir(follow_symlinks=False) or not UUID_RE.match(path.name):
             continue
         if not dry_run:
             shutil.rmtree(path)
@@ -260,16 +269,18 @@ def prune(
     """Delete matching session files and report the result."""
     old = small = kept = 0
     for f in files:
+        try:
+            stat = f.lstat()
+        except OSError:
+            continue
+        if not S_ISREG(stat.st_mode):
+            continue
         if delete_all:
             old += 1
             if not dry_run:
                 f.unlink()
             continue
 
-        try:
-            stat = f.stat()
-        except OSError:
-            continue
         is_old = stat.st_mtime < cutoff
         is_small_single_exchange = (
             not is_old
@@ -292,7 +303,7 @@ def prune(
             if not dry_run:
                 f.unlink()
                 session_dir = f.with_suffix("")
-                if name == "claude" and session_dir.is_dir():
+                if name == "claude" and session_dir.is_dir(follow_symlinks=False):
                     shutil.rmtree(session_dir)
         else:
             kept += 1
@@ -326,7 +337,7 @@ def main() -> None:
     single_exchange_cutoff = now - MIN_SINGLE_EXCHANGE_AGE
     total = prune(
         "claude",
-        list(CLAUDE_ROOT.glob("*/*.jsonl")),
+        list(claude_paths(CLAUDE_ROOT, "*.jsonl")),
         cutoff,
         single_exchange_cutoff,
         args.dry_run,

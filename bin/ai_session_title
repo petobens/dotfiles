@@ -10,6 +10,7 @@ Run with -n/--dry-run to preview, --all to force-regenerate every title.
 """
 
 import argparse
+import fcntl
 import http.client
 import json
 import os
@@ -18,6 +19,7 @@ import subprocess
 import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from itertools import islice
 from pathlib import Path
 from urllib import request
 
@@ -79,17 +81,17 @@ def _clean_user(text: str | None) -> str | None:
     return text or None
 
 
-def _iter_jsonl(path: Path, cap: int) -> Iterator[dict]:
-    """Yield up to `cap` decoded JSON objects from a jsonl file."""
+def _iter_jsonl(path: Path, cap: int | None = None) -> Iterator[dict]:
+    """Skip incomplete records and optionally limit the number of lines read."""
     try:
-        with path.open(errors="ignore") as fh:
-            for i, line in enumerate(fh):
-                if i >= cap:
-                    break
+        with path.open(errors="replace") as fh:
+            for line in islice(fh, cap):
                 try:
-                    yield json.loads(line)
-                except json.JSONDecodeError:
+                    record = json.loads(line)
+                except ValueError:
                     continue
+                if isinstance(record, dict):
+                    yield record
     except OSError:
         return
 
@@ -104,7 +106,7 @@ def _text_from_content(content: str | list | None) -> str:
             for p in content
             if isinstance(p, dict)
             and p.get("type") in ("text", "input_text", "output_text")
-            and p.get("text")
+            and isinstance(p.get("text"), str)
         ]
         return "\n".join(parts)
     return ""
@@ -121,19 +123,24 @@ def claude_id(path: Path) -> str:
 def codex_id(path: Path) -> str | None:
     """Codex keys by the id in its session_meta line."""
     for d in _iter_jsonl(path, 50):
-        if d.get("type") == "session_meta":
-            return (d.get("payload") or {}).get("id")
+        match d:
+            case {"type": "session_meta", "payload": {"id": str(sid)}}:
+                return sid
     return None
 
 
 def extract_claude(path: Path) -> list[tuple[str, str]]:
     """Return the user/assistant turns of a Claude Code session."""
     turns = []
-    for d in _iter_jsonl(path, 2000):
+    for d in _iter_jsonl(path):
         t, msg = d.get("type"), d.get("message")
-        queued = d.get("attachment") or {}
         # Claude stores prompts sent while it is working as attachments
-        if queued.get("commandMode") == "prompt" and not queued.get("isMeta"):
+        queued = d.get("attachment")
+        if (
+            isinstance(queued, dict)
+            and queued.get("commandMode") == "prompt"
+            and not queued.get("isMeta")
+        ):
             t, msg = "user", {"content": queued.get("prompt")}
         if t not in ("user", "assistant"):
             continue
@@ -154,15 +161,16 @@ def extract_claude(path: Path) -> list[tuple[str, str]]:
 def extract_codex(path: Path) -> list[tuple[str, str]]:
     """Return the user/assistant turns of a Codex session."""
     turns = []
-    for d in _iter_jsonl(path, 2000):
+    for d in _iter_jsonl(path):
         record_type = d.get("type")
-        p: dict = d.get("payload") or {}
-        payload_type = p.get("type")
+        p = d.get("payload")
+        if not isinstance(p, dict):
+            continue
         if record_type == "session_meta":
             source = p.get("source")
-            if isinstance(source, dict) and source.get("subagent"):
+            if isinstance(source, dict) and "subagent" in source:
                 return []
-        elif record_type == "response_item" and payload_type == "message":
+        elif record_type == "response_item" and p.get("type") == "message":
             role = p.get("role")
             if role not in ("user", "assistant"):
                 continue
@@ -276,13 +284,12 @@ def load_cache() -> dict:
     try:
         data = json.loads(CACHE_PATH.read_text())
         return data if isinstance(data, dict) else {}
-    except (OSError, json.JSONDecodeError):
+    except (OSError, ValueError):
         return {}
 
 
 def save_cache(cache: dict) -> None:
     """Persist the cache atomically."""
-    CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
     tmp = CACHE_PATH.with_name(CACHE_PATH.name + ".tmp")
     tmp.write_text(json.dumps(cache, ensure_ascii=False))
     tmp.replace(CACHE_PATH)
@@ -305,6 +312,19 @@ def main() -> None:
     )
     args = ap.parse_args()
 
+    if args.dry_run:
+        refresh_titles(args)
+        return
+    # Two pickers can refresh at once. Read the cache under the same lock as
+    # the write so the second picker reuses the first one's generated titles
+    CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    with CACHE_PATH.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        refresh_titles(args)
+
+
+def refresh_titles(args: argparse.Namespace) -> None:
+    """Refresh the requested sessions, keeping other cached titles intact."""
     cache = load_cache()
     sources = [
         ("claude_code", CLAUDE_ROOT.glob("*/*.jsonl"), claude_id, extract_claude),
@@ -327,11 +347,13 @@ def main() -> None:
                 continue
             cache_key = f"{adapter}:{session_id}"
             live_keys.add(cache_key)
-            entry = cache.get(cache_key)
             # Skip unchanged sessions on the mtime stat alone, before extracting
-            if not args.all and entry and entry.get("mtime", 0) >= mtime:
-                fresh += 1
-                continue
+            match cache.get(cache_key):
+                case {"title": str(title), "mtime": int(stamp)} if (
+                    not args.all and title.strip() and stamp >= mtime
+                ):
+                    fresh += 1
+                    continue
             turns = extract(path)
             if not turns:
                 continue

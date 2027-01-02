@@ -57,7 +57,7 @@ if [[ -z $output ]]; then
     mkdir -p "$report_dir" || die "cannot create $report_dir"
     output=$report_dir/system-report-$timestamp.txt
 else
-    output=$(realpath -m "$output")
+    output=$(realpath -m -- "$output") || die 'cannot resolve output path'
     mkdir -p "$(dirname "$output")" || die "cannot create output directory"
 fi
 [[ ! -e $output ]] || die "$output already exists"
@@ -604,7 +604,8 @@ fi
 mv "$redacted_tmp" "$report_tmp" || die 'could not save redacted report'
 redacted_tmp=
 
-mv "$report_tmp" "$output" || die "cannot save $output"
+# Another report may have finished while the checks were running
+mv -T --update=none-fail "$report_tmp" "$output" || die "cannot save $output"
 trap - EXIT
 
 # Concise terminal result and automation-friendly exit status

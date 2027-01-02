@@ -4,8 +4,12 @@
 set -u
 
 usage='usage: latex_bsearch <file> <line>'
-file=$(realpath -- "${1:?$usage}")
+file=$(realpath -- "${1:?$usage}") || exit 1
 line=${2:?$usage}
+if [[ ! $line =~ ^[0-9]+$ ]]; then
+    echo "$usage" >&2
+    exit 2
+fi
 escaped_file=${file//\'/\'\'}
 jump="execute('drop '.fnameescape('$escaped_file'))"
 jump+=".execute('$line').execute('normal! zvzz')"
@@ -16,8 +20,8 @@ for socket in "${XDG_RUNTIME_DIR:-/run/user/$UID}"/nvim.*; do
 done
 
 probes=(
-    "bufexists('$escaped_file')"
-    "!empty(filter(getbufinfo(), 'stridx(v:val.name, \"${escaped_file%/*}/\") == 0'))"
+    "!empty(filter(getbufinfo(), {_, buf -> buf.name ==# '$escaped_file'}))"
+    "!empty(filter(getbufinfo(), {_, buf -> stridx(buf.name, '${escaped_file%/*}/') == 0}))"
 )
 [[ ${#sockets[@]} == 1 ]] && probes+=(1)
 

@@ -47,12 +47,13 @@ def sessions() -> Iterator[tuple[Path, str, str, str, str]]:
         title = titles.get(f"claude_code:{path.stem}")
         cwd = fallback = ""
         for row in records(path, 500):
-            cwd = cwd or row.get("cwd")
+            if not cwd and isinstance(directory := row.get("cwd"), str):
+                cwd = directory
             if cwd and title:
                 break
             if isinstance(name := row.get("aiTitle"), str) and name:
                 fallback = name
-        if isinstance(cwd, str) and cwd:
+        if cwd:
             yield path, "claude", path.stem, cwd, title or fallback
 
     # Codex appends renames, so the last entry for an ID wins
@@ -63,14 +64,16 @@ def sessions() -> Iterator[tuple[Path, str, str, str, str]]:
     }
 
     for path in CODEX_ROOT.glob("**/rollout-*.jsonl"):
-        head = records(path, 50)
-        meta = next((r for r in head if r.get("type") == "session_meta"), {})
-        match meta.get("payload"):
-            case {"source": {"subagent": _}}:
+        for row in records(path, 50):
+            if row.get("type") != "session_meta":
                 continue
-            case {"id": str(sid), "cwd": str(cwd)} if sid:
-                title = titles.get(f"codex:{sid}") or native.get(sid, "")
-                yield path, "codex", sid, cwd, title
+            match row.get("payload"):
+                case {"source": {"subagent": _}}:
+                    break
+                case {"id": str(sid), "cwd": str(cwd)} if sid and cwd:
+                    title = titles.get(f"codex:{sid}") or native.get(sid, "")
+                    yield path, "codex", sid, cwd, title
+                    break
 
 
 def main() -> None:
