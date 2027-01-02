@@ -252,6 +252,8 @@ local function open(tree, chat, action)
     local diff
     if action == 'diff' then
         diff = diff_args(tree)
+    elseif action == 'committed' then
+        diff = { 'diff', tree.main_head .. '...' .. tree.head, '--' }
     elseif action == 'quickfix' then
         -- Fugitive needs the base commit for each quickfix entry
         local base = tree.base
@@ -320,8 +322,9 @@ local function attach_help(picker, prompt_bufnr, map)
             'Alt+2   Claude in tmux',
             'Alt+m   Merge into main checkout',
             'Alt+s   Git status',
-            'Alt+b   Branch diff',
-            'Alt+q   Diff in quickfix',
+            'Alt+b   Working diff',
+            'Alt+B   Committed diff',
+            'Alt+q   Working diff in quickfix',
         }
         -- Keep the bottom result visible in short terminals
         local width = 32
@@ -330,8 +333,8 @@ local function attach_help(picker, prompt_bufnr, map)
             and vim.o.columns >= 62
         then
             width = 58
-            local rows = #lines / 2
-            for i = 1, rows do
+            local rows = math.ceil(#lines / 2)
+            for i = 1, #lines - rows do
                 lines[i] =
                     string.format('%-26s%s', lines[i], table.remove(lines, rows + 1))
             end
@@ -480,7 +483,10 @@ function M.browse(create_chat)
                         vim.log.levels.WARN
                     )
                 end
-                if action == 'diff' or action == 'quickfix' then
+                if action == 'committed' and not tree.main_head then
+                    return vim.notify('Select a linked worktree with commits')
+                end
+                if action == 'diff' or action == 'committed' or action == 'quickfix' then
                     reviewed[tree.path] = revisions(tree, trees[1])
                 end
                 actions.close(prompt_bufnr)
@@ -671,6 +677,7 @@ function M.browse(create_chat)
         map({ 'i', 'n' }, '<C-t>', choose('files'))
         map('i', '<A-s>', choose('status'))
         map('i', '<A-b>', choose('diff'))
+        map('i', '<A-B>', choose('committed'))
         map('i', '<A-q>', choose('quickfix'))
         map('i', '<A-r>', refresh)
         map('i', '<A-n>', create)
@@ -678,6 +685,7 @@ function M.browse(create_chat)
         map('i', '<A-d>', remove)
         map('n', 's', choose('status'))
         map('n', 'b', choose('diff'))
+        map('n', 'B', choose('committed'))
         map('n', 'Q', choose('quickfix'))
         map('n', 'r', refresh)
         map('n', 'd', remove)
@@ -691,7 +699,7 @@ function M.browse(create_chat)
             cache_picker = false,
             get_window_options = window_options,
             results_title = false,
-            preview_title = false,
+            preview_title = 'Working diff (Alt+Shift+b for committed)',
             previewer = require('telescope.previewers').new_buffer_previewer({
                 define_preview = preview,
             }),

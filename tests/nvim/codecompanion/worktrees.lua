@@ -256,6 +256,22 @@ end
 commit('after-full-diff')
 expect_blocked(select_feature())
 
+-- A local revert can hide an entire committed change from the working diff
+local edits = vim.fn.readfile(linked .. '/base')
+vim.fn.writefile({ 'base' }, linked .. '/base')
+assert(git(linked, 'diff', '--merge-base', 'trunk') == '')
+select_feature()
+vim.fn.maparg('<A-B>', 'i', false, true).callback()
+assert(vim.fn.FugitiveWorkTree() == linked)
+assert(vim.wait(2000, function()
+    return vim.fn.search('^+committed$', 'nw') > 0
+end))
+assert(vim.fn.search('main-only\\|staged', 'nw') == 0)
+vim.cmd.close()
+vim.fn.writefile(edits, linked .. '/base')
+commit('after-committed-diff')
+expect_blocked(select_feature())
+
 -- Git quotes non-ASCII paths by default, but quickfix needs the actual filename
 local accented = 'área pendiente.txt'
 vim.fn.writefile({ 'draft' }, linked .. '/' .. accented)
