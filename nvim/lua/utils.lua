@@ -15,7 +15,11 @@ M.icons = {
 -- Files
 function M.buffer_dir()
     local name = vim.api.nvim_buf_get_name(0)
-    if name == '' or name:match('^%w+://') then
+    if name:match('^fugitive://') then
+        local tree = vim.fn.FugitiveWorkTree()
+        return tree ~= '' and tree or vim.fn.FugitiveGitDir()
+    end
+    if name == '' or name:match('^[%w+.-]+://') then
         return vim.uv.cwd()
     end
     return vim.fs.dirname(name)
@@ -119,11 +123,9 @@ end
 function M.get_selection()
     local mode = vim.fn.mode()
     if mode:match('^[vV\22]') then
-        local type_map = { v = 'v', V = 'V', ['\22'] = 'b' }
-        local vtype = type_map[mode] or 'v'
         local start_pos = vim.fn.getpos('v')
         local end_pos = vim.fn.getpos('.')
-        local region = vim.fn.getregion(start_pos, end_pos, { type = vtype })
+        local region = vim.fn.getregion(start_pos, end_pos, { type = mode })
         return table.concat(region, '\n')
     end
     return vim.fn.expand('<cword>')

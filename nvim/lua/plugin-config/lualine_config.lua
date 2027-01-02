@@ -39,7 +39,7 @@ local function spell_status()
     return ' [' .. languages .. ']'
 end
 
-local function branch_with_remote()
+local function branch_with_remote(limit)
     local branch_name = vim.fn.FugitiveHead()
     if branch_name == '' then
         return ''
@@ -54,7 +54,11 @@ local function branch_with_remote()
     elseif remote and remote:find('bitbucket', 1, true) then
         branch_icon = ' '
     end
-    return branch_icon .. ' ' .. branch_name
+    local label = branch_icon .. ' ' .. branch_name
+    if limit then
+        label = vim.fn.strcharpart(label, 0, limit)
+    end
+    return (label:gsub('%%', '%%%%'))
 end
 
 local function pyvenv()
@@ -142,7 +146,9 @@ local fugitive_ext = {
             end,
         },
         lualine_b = {
-            branch_with_remote,
+            function()
+                return branch_with_remote()
+            end,
         },
     },
     filetypes = { 'fugitive' },
@@ -188,9 +194,8 @@ require('lualine').setup({
         },
         lualine_b = {
             {
-                branch_with_remote,
-                fmt = function(str)
-                    return str:sub(1, 30)
+                function()
+                    return branch_with_remote(30)
                 end,
                 separator = '',
                 cond = conds.hide_winwidth_leq_80,
@@ -204,7 +209,7 @@ require('lualine').setup({
                     removed = 'LualineGitDelete',
                 },
                 padding = { left = 0, right = 1 },
-                sources = gitsigns_diff_source,
+                source = gitsigns_diff_source,
                 cond = conds.hide_winwidth_leq_80,
             },
         },

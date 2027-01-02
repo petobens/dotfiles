@@ -11,7 +11,7 @@ local function open_file_at_commit_split()
     local line = vim.api.nvim_get_current_line()
     local file = line:match('^diff %-%-git a/.- b/(.+)$')
     if commit and file then
-        u.split_open(vim.fn.FugitiveFind(commit .. ':' .. file))
+        u.split_open(vim.fn.fnameescape(vim.fn.FugitiveFind(commit .. ':' .. file)))
     else
         vim.notify(
             'Not on a diff --git line or not in a commit buffer',
@@ -28,7 +28,7 @@ local function arrange_status()
 end
 
 local function open_git_status()
-    vim.cmd.lcd(u.buffer_dir())
+    vim.cmd.lcd(vim.fn.fnameescape(u.buffer_dir()))
     vim.cmd.Git({ mods = { split = 'botright' } })
     arrange_status()
 end
@@ -54,13 +54,19 @@ local function open_worktree(path, diff)
     end
 end
 
+local function status_file()
+    -- Fugitive resolves renames and spaces and returns an Ex-escaped path
+    local path = vim.fn['fugitive#PorcelainCfile']():gsub('\\(.)', '%1')
+    local file = vim.fn.FugitiveReal(path)
+    if vim.fn.filereadable(file) == 1 then
+        return file
+    end
+    vim.notify('No readable file under cursor', vim.log.levels.WARN)
+end
+
 local function open_status_file_diff()
-    local cursor = vim.api.nvim_win_get_cursor(0)
-    vim.cmd.normal({ args = { '$' }, bang = true })
-    local file = vim.fn.FugitiveFind(vim.fn.expand('<cfile>'))
-    vim.api.nvim_win_set_cursor(0, cursor)
-    if not file or file == '' or not vim.uv.fs_stat(file) then
-        vim.notify('File does not exist: ' .. tostring(file), vim.log.levels.ERROR)
+    local file = status_file()
+    if not file then
         return
     end
 
@@ -71,7 +77,7 @@ local function open_status_file_diff()
     end
 
     u.quit_return()
-    vim.cmd.edit(file)
+    vim.cmd.edit(vim.fn.fnameescape(file))
     vim.cmd.Gdiffsplit({ bang = true })
 
     vim.keymap.set('n', '<Leader>de', function()
@@ -220,19 +226,18 @@ vim.api.nvim_create_autocmd('FileType', {
         end, { buf = e.buf, desc = 'Commit ignore check (no verify)' })
 
         vim.keymap.set('n', '<Leader>nd', function()
-            local file = vim.fn.FugitiveFind(vim.fn.expand('<cfile>'))
-            if not file or file == '' or not vim.uv.fs_stat(file) then
-                vim.notify(
-                    'File does not exist: ' .. tostring(file),
-                    vim.log.levels.ERROR
-                )
+            local file = status_file()
+            if not file then
                 return
             end
             vim.notify(
                 'Opening browser with nbdiff-web HEAD for: ' .. file,
                 vim.log.levels.INFO
             )
-            vim.system({ 'nbdiff-web', 'HEAD', file }, { detach = true })
+            vim.system(
+                { 'nbdiff-web', 'HEAD', file },
+                { cwd = vim.fn.FugitiveWorkTree(), detach = true }
+            )
         end, { buf = e.buf, desc = '[N]otebook [d]iff for file under cursor' })
 
         vim.keymap.set('n', '<Leader>dm', function()
@@ -338,17 +343,17 @@ vim.keymap.set('n', '<Leader>gr', function()
 end, { desc = '[G]it interactive [r]ebase' })
 
 vim.keymap.set('n', '<Leader>gp', function()
-    vim.cmd.lcd(u.buffer_dir())
+    vim.cmd.lcd(vim.fn.fnameescape(u.buffer_dir()))
     vim.cmd.Git('push')
 end, { desc = '[G]it [p]ush' })
 
 vim.keymap.set('n', '<Leader>gF', function()
-    vim.cmd.lcd(u.buffer_dir())
+    vim.cmd.lcd(vim.fn.fnameescape(u.buffer_dir()))
     vim.cmd.Git('push --force-with-lease')
 end, { desc = '[G]it [F]orce push with lease' })
 
 vim.keymap.set('n', '<Leader>gP', function()
-    vim.cmd.lcd(u.buffer_dir())
+    vim.cmd.lcd(vim.fn.fnameescape(u.buffer_dir()))
     vim.cmd.Git('pull')
 end, { desc = '[G]it [P]ull' })
 

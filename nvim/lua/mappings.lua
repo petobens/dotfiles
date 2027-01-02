@@ -69,7 +69,7 @@ vim.keymap.set('n', '<Leader>bd', function()
     vim.cmd.bdelete(bufnr)
 end, { desc = '[B]uffer [d]elete and go to previous' })
 vim.keymap.set('n', '<Leader>cd', function()
-    vim.cmd.bcd({ args = { u.buffer_dir() } })
+    vim.cmd.bcd(vim.fn.fnameescape(u.buffer_dir()))
 end, { desc = '[C]urrent buffer [d]irectory: set as CWD' })
 
 -- Window manipulation
@@ -457,7 +457,7 @@ vim.keymap.set('n', '<Leader>dd', function()
 end, { desc = '[D]esktop [d]irectory: edit file' })
 vim.keymap.set('n', '<Leader>bs', function()
     local dir = u.buffer_dir()
-    vim.api.nvim_input((':e %s/scratch/'):format(dir))
+    vim.api.nvim_input((':e %s/scratch/'):format(vim.fn.fnameescape(dir)))
 end, { desc = '[B]uffer [s]cratch directory: edit file' })
 
 -- Links & files
