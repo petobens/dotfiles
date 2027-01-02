@@ -394,12 +394,34 @@ assert(#store.comments(root) == 1)
 chat.current_request = nil
 
 vim.api.nvim_set_current_buf(partner.bufnr)
+partner.opts.cwd = root
+local select = vim.ui.select
+local choose
+vim.ui.select = function(items, options, callback)
+    assert(
+        #items == 2 and vim.tbl_contains(items, partner) and vim.tbl_contains(items, chat)
+    )
+    assert(options.format_item(chat) ~= options.format_item(partner))
+    choose = callback
+end
 send()
+choose(nil)
+assert(not chat.current_request and #store.comments(root) == 1)
+send()
+vim.cmd.cd(cwd)
+choose(chat)
+vim.cmd.cd(root)
+assert(not chat.current_request and #store.comments(root) == 1)
+send()
+choose(partner)
 assert(parser.messages(partner, partner.header_line).content == 'real draft')
 assert(not partner.current_request and #store.comments(root) == 1)
 
-vim.api.nvim_set_current_buf(chat.bufnr)
+-- Only the matching chat receives comments, even when another chat was last
+vim.ui.select = select
+partner.opts.cwd = cwd
 send()
+assert(chat.current_request and vim.api.nvim_get_current_buf() == chat.bufnr)
 local transcript =
     table.concat(vim.api.nvim_buf_get_lines(chat.bufnr, 0, -1, false), '\n')
 assert(transcript:find('project/test.lua:2-3', 1, true), transcript)
@@ -415,14 +437,39 @@ assert(blocks[1].text:find('project/test.lua', 1, true))
 assert(#store.comments(root) == 0)
 
 -- Sent comments must not be listed or sent again
-chat.current_request = nil
-chat._turn_in_progress = false
+finish(chat, 'Done')
 local count = #chat.messages
 send()
 assert(#chat.messages == count and not chat.current_request)
 vim.fn.setqflist({ { text = 'unrelated' } })
 explore()
 assert(vim.fn.getqflist()[1].text == 'unrelated' and vim.bo.buftype ~= 'quickfix')
+
+-- Comments can point outside Neovim's working directory
+local other = vim.fn.tempname()
+assert(vim.system({ 'git', 'init', '-q', other }):wait().code == 0)
+vim.fn.mkdir(other .. '/src')
+store.add_comment(root, {
+    path = other .. '/src/file.lua',
+    start_line = 1,
+    end_line = 1,
+    code = 'return 1',
+    comment = 'Check this',
+})
+local confirm = vim.fn.confirm
+local answer
+vim.fn.confirm = function(question, _, default)
+    assert(default == 1 and question:find(other, 1, true))
+    assert(question:find(chat.opts.cwd, 1, true))
+    answer = (answer or 0) + 1
+    return answer
+end
+send()
+assert(answer == 1 and not chat.current_request and #store.comments(root) == 1)
+send()
+assert(answer == 2 and chat.current_request and #store.comments(root) == 0)
+vim.fn.confirm = confirm
+vim.fn.delete(other, 'rf')
 
 opts.storage_dir = storage_dir
 vim.cmd.cd(cwd)

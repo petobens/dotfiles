@@ -3,6 +3,7 @@ local code_review = require('codecompanion.interactions.code_review')
 local codecompanion = require('codecompanion')
 local keymaps = require('codecompanion.interactions.chat.keymaps')
 local parser = require('codecompanion.interactions.chat.parser')
+local registry = require('codecompanion.interactions.shared.registry')
 local u = require('utils')
 
 local acp_sessions = require('plugin-config.codecompanion.pickers.acp_sessions')
@@ -332,6 +333,11 @@ local function add_review_comment(range)
     vim.cmd.CodeCompanionCodeReview({ args = { 'Comment' }, range = range })
 end
 
+local function review_path(root, comment)
+    return vim.startswith(comment.path, '/') and comment.path
+        or vim.fs.joinpath(root, comment.path)
+end
+
 local function explore_review_comments()
     local comments = code_review.pending()
     if #comments == 0 then
@@ -343,8 +349,7 @@ local function explore_review_comments()
     local items = vim.iter(comments)
         :map(function(comment)
             return {
-                filename = vim.startswith(comment.path, '/') and comment.path
-                    or vim.fs.joinpath(root, comment.path),
+                filename = review_path(root, comment),
                 lnum = comment.start_line,
                 end_lnum = comment.end_line,
                 text = comment.comment:gsub('%s+', ' '),
@@ -360,29 +365,82 @@ end
 
 local function send_review_comments()
     local warn = vim.log.levels.WARN
-    if #code_review.pending() == 0 then
+    local comments = code_review.pending()
+    if #comments == 0 then
         return vim.notify('No pending CodeCompanion review comments', warn)
     end
 
-    local chat = codecompanion.last_chat()
+    -- CodeCompanion stores comments under Neovim's cwd even for files elsewhere
+    local root = baseline.storage_root()
+    local directories = { [root] = root }
+    local function worktree(dir)
+        directories[dir] = directories[dir]
+            or u.git_root(dir)
+            or (vim.fs.relpath(root, dir) and root or dir)
+        return directories[dir]
+    end
+    local roots = {}
+    for _, comment in ipairs(comments) do
+        roots[worktree(vim.fs.dirname(review_path(root, comment)))] = true
+    end
+    local matches = {}
+    local single = vim.tbl_count(roots) == 1
+    if single then
+        state_helpers.for_each_open_chat(function(chat)
+            if chat.opts.cwd and roots[worktree(chat.opts.cwd)] then
+                matches[#matches + 1] = chat
+            end
+        end)
+    end
+
+    local function send(chat)
+        if not chat then
+            return
+        end
+        if
+            codecompanion.buf_get_chat(chat.bufnr) ~= chat
+            or baseline.storage_root() ~= root
+            or not vim.deep_equal(comments, code_review.pending())
+        then
+            return vim.notify('Chat or review comments changed. Retry sending.', warn)
+        end
+        local busy = chat.current_request or chat._turn_in_progress
+        if busy or parser.messages(chat, chat.header_line) then
+            return vim.notify('CodeCompanion chat is busy or has a draft', warn)
+        end
+        if not require('codecompanion.config').can_send_code() then
+            return vim.notify('Sending code is disabled', warn)
+        end
+        local cwd = chat.opts.cwd
+        if not single or not cwd or not roots[worktree(cwd)] then
+            local question = ('Send review comments from %s to %s in %s?'):format(
+                table.concat(vim.tbl_keys(roots), ', '),
+                state_helpers.get_chat_label(chat),
+                cwd or 'an unknown directory'
+            )
+            if vim.fn.confirm(question, '&Cancel\n&Send', 1) ~= 2 then
+                return
+            end
+        end
+
+        local prompt = 'Please address #{code_review}'
+        if root ~= cwd then
+            prompt = prompt .. '. Review paths are relative to `' .. root .. '`.'
+        end
+        chat_helpers.submit_user_message(chat, prompt)
+        open_chats.open_agent(registry.get(chat.bufnr))
+    end
+    if #matches > 1 then
+        return vim.ui.select(matches, {
+            prompt = 'Send review comments to',
+            format_item = state_helpers.get_chat_label,
+        }, send)
+    end
+    local chat = matches[1] or codecompanion.last_chat()
     if not chat then
         return vim.notify('No CodeCompanion chat available', warn)
     end
-    local busy = chat.current_request or chat._turn_in_progress
-    if busy or parser.messages(chat, chat.header_line) then
-        return vim.notify('CodeCompanion chat is busy or has a draft', warn)
-    end
-    if not require('codecompanion.config').can_send_code() then
-        return vim.notify('Sending code is disabled', warn)
-    end
-
-    local prompt = 'Please address #{code_review}'
-    local root = baseline.storage_root()
-    if root ~= chat.opts.cwd then
-        prompt = prompt .. '. Review paths are relative to `' .. root .. '`.'
-    end
-    chat_helpers.submit_user_message(chat, prompt)
-    window_helpers.focus_or_toggle_chat({ startinsert = false })
+    send(chat)
 end
 
 local function show_ai_usage()
